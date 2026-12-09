@@ -35,3 +35,9 @@ AI 연장/두 곡 연결은 repaint 응용 구현이다. 자연스러운 연결�
 - 하단 결과 플레이어는 탐색 셀과 독립이나 고정/재생 지속/전체 세션 플레이어는 미검증 또는 미구현.
 - Drive 목록은 fs.ls 경로 형식에 의존하며 최대 200개 선택 표시. 실제 Drive에서 검증 필요. 현재 파일명 검색만 지원. 모델 없이 CPU 편집은 여전히 미지원.
 - Python compile 및 marimo lint/실행은 이번 환경에서 미실시. DEVLOG.md 참조.
+
+
+## 2026-12-09 · Mirror 관찰 및 GPU 준비 실패
+- 사용자 보고: banana.1 배포 후 현재 열린 molab 화면은 즉시 바뀌지 않음. 새로고침 없는 자동 반영 미관찰; 갱신 지연 가능성 및 커널 유지 여부는 미확인.
+- Drive 최신 setup_error 3개(17:27:16/24/30 KST)를 직접 읽음. v1.6 Alpha.1, GPU 확인 단계에서 `FileNotFoundError: [Errno 2] No such file or directory: 'nvidia-smi'`. 모델 로딩 전 실패. Drive 로그 저장은 성공.
+- 같은 날 15:51 KST 이전 성공 로그에는 NVIDIA RTX PRO 6000 Blackwell 및 CUDA 감지 기록이 있음. 현재 CPU 서버 또는 명령어/드라이버 경로 문제 가능성; 실제 GPU 할당 상태 미확인. GPU 환경 선택 및 nvidia-smi 재확인 권장. UI/엔진 수정은 하지 않음. 원본 로그와 개인 식별정보는 공개하지 않음.

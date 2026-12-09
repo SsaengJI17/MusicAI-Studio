@@ -35,3 +35,9 @@
 - 공식 molab 문서는 GitHub 자동 반영을 설명하지만 이미 실행 중인 세션의 갱신 시점/커널 유지 여부는 명시하지 않음: https://docs.marimo.io/guides/molab/.
 - 실험: 현재 탭에서 새로고침 없이 표시되는지 관찰, 이후 작업이 없는 상태에서만 새로고침하고 ID를 비교. 첫 ID 관측 이전의 커널 상태는 판별 불가. 실환경 결과 미확인.
 - 테스트 후 임시 셀 제거 예정. 기존 안정 소스 blob 9387e17b4713c9fcc77163742c7847fc8944ed67.
+
+
+## 2026-12-09 · Mirror 관찰 및 GPU 준비 실패
+- 사용자 보고: banana.1 배포 후 현재 열린 molab 화면은 즉시 바뀌지 않음. 새로고침 없는 자동 반영 미관찰; 갱신 지연 가능성 및 커널 유지 여부는 미확인.
+- Drive 최신 setup_error 3개(17:27:16/24/30 KST)를 직접 읽음. v1.6 Alpha.1, GPU 확인 단계에서 `FileNotFoundError: [Errno 2] No such file or directory: 'nvidia-smi'`. 모델 로딩 전 실패. Drive 로그 저장은 성공.
+- 같은 날 15:51 KST 이전 성공 로그에는 NVIDIA RTX PRO 6000 Blackwell 및 CUDA 감지 기록이 있음. 현재 CPU 서버 또는 명령어/드라이버 경로 문제 가능성; 실제 GPU 할당 상태 미확인. GPU 환경 선택 및 nvidia-smi 재확인 권장. UI/엔진 수정은 하지 않음. 원본 로그와 개인 식별정보는 공개하지 않음.
