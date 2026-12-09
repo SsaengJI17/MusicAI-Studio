@@ -135,3 +135,10 @@ main의 이전 Git 커밋에서 notebook.py 복구 가능. migration 당시 소�
 - 사용자 환경의 fs를 사용하는 1회 패치 준비: 원본 백업 SHA 검증, 변경 대상 정확히 1회씩 일치, 작업 중 차단, 기존 실행 파일과 원본 일치 검사, 컴파일, Drive 저장 후 바이트 재조회, 중복 적용 방지. 기존 백업 변경 없음. nav.1 표시 및 로그 버전 반영. 로컬 수정본 SHA256 dabd9bdf121b97642f25fb65f3fe93c0fd8da16df427c5e2d7a8c633e502741d (79,423 B), git blob c1b3c298de357d4e7cf3ba78113ee17a28e34121. Python compile, 모의 파일시스템 저장/재조회/중복/다른 파일 거부/작업 중 거부 통과; AUDIO_SOURCE/WORKER_SOURCE 문자열 불변 및 compile 통과. 실제 Drive 적용은 사용자 실행 전까지 미완료, molab 상호작용 미검증.
 - GitHub에 로컬 수정본과 동일한 Git blob의 drive/MusicAI_v15_beta1_nav1.py 스냅샷 보존.
 - 편집 UI 후속: 원본 선택(Drive 라이브러리/업로드/최근 음원) → 파형과 듣기/구간 지정 → 작업별 필요한 옵션만 → 결과 미리듣기·저장. AI/CPU 분리와 원본 보존, 진행 상태를 명확히 표시. 이번 패치에서 편집 기능/UI 변경하지 않음. v1.6 Alpha.1 후보 역시 기존 실행 원본에 미적용.
+
+
+## 2026-12-09 · Drive 직접 배포 복구
+- 사용자 요청: 이전처럼 2번 셀만 실행하여 업데이트, 별도 패치 셀 불필요.
+- 로컬 nav.1 파일 SHA256 dabd9bdf121b97642f25fb65f3fe93c0fd8da16df427c5e2d7a8c633e502741d 및 Python compile 재확인. Google Drive 신규 파일 직접 업로드 성공, 다운로드한 수정본 SHA256 동일 확인.
+- 기존 파일 덮어쓰기 도구 제한으로 원본 MusicAI_Molab_Run.py를 MusicAI_Molab_Run_before_nav1.py로 보존하고 수정본을 MusicAI_Molab_Run.py로 이름 변경. 폴더 재조회: 실행 파일 이름 유일, 79423 bytes, 원본/기존 v15_beta1 백업 각각 79291 bytes 보존. 파일 ID는 변경되었으나 경로는 동일. 파일 ID 및 비공개 Drive URL은 공개 GitHub에 기록하지 않음.
+- 이후 실행 중인 작업 완료 후 기존 2번 셀만 재실행. 별도 셀 추가/재인증 불필요한 경로 기반 업데이트 방식 복원. 실제 molab nav.1 클릭 동작은 사용자 확인 전까지 미검증. 향후 직접 업로드를 우선하고 도구 제한 시 원본 백업 후 파일 이름 교체 및 readback을 수행.
