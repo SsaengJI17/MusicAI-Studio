@@ -2,8 +2,8 @@
 
 | Version | Goal | Status |
 |---|---|---|
-| v1.5 | GitHub migration, AI music editing and integration tests | Migration implemented; molab testing pending |
-| v1.6 | Cover/remix and advanced CPU audio processing | Planned; some features already in v1.5 |
+| v1.5 | GitHub migration, AI music editing and integration tests | Mirror and generation confirmed; editing integration testing pending |
+| v1.6 | Cover/remix, advanced CPU audio processing and full UI redesign | Planned; some features already in v1.5 |
 | v1.7 | Sound effects and additional audio models | Candidates to verify |
 | v1.8 | Audio library, tags, search, favorites and saved presets | Planned |
 | v1.9 | Additional music and editing models | Candidates to verify |
@@ -16,3 +16,8 @@
 - Group related changes and test before release.
 - Initially keep a single notebook until multi-file synchronization has been verified.
 - Infinite music is not in the active roadmap.
+
+## Next steps
+- v1.5 Beta.2: validate and repair existing AI/CPU editing in actual molab; see TESTS.md.
+- v1.6: custom, compact music studio UI with sidebar, waveform editor and shared player; verify molab compatibility before replacing working controls. Preserve the 70:30 prompt/settings layout, tab and previous/next navigation, input state, and tooltips.
+- See HANDOVER.md and KNOWN_ISSUES.md for current baseline and outstanding work. Additional model names are candidates, not confirmed integrations.
