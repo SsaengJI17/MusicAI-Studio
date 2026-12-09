@@ -1,6 +1,6 @@
 import marimo
 
-app = marimo.App()
+app = marimo.App(width="full")
 
 @app.cell
 def _():
@@ -88,7 +88,7 @@ def _(mo, fs):
             try:
                 local.parent.mkdir(parents=True, exist_ok=True)
                 code = self.proc.poll() if self.proc is not None else self.last_exit
-                parts = [f'MusicAI v1.5 beta.1 | {stamp} | {event}',
+                parts = [f'MusicAI v1.6 alpha.1 | {stamp} | {event}',
                          f'model={self.model} | active_model={self.active_model} | exit_code={code}',
                          f'setup_phase={self.setup_phase}', str(detail)]
                 paths = [self.root / 'setup.log', self.log]
@@ -426,6 +426,32 @@ for name in (model,lm):
     return manager, registry
 
 @app.cell
+def _(mo):
+    from html import escape as _escape
+
+    def studio_heading(kicker, title, description=""):
+        return mo.Html(f'<div style="margin:2px 0 10px"><div style="font-size:11px;font-weight:700;letter-spacing:.14em;color:var(--mai-accent,#8571d4)">{_escape(kicker)}</div><div style="font-size:24px;font-weight:750;line-height:1.2;margin:4px 0">{_escape(title)}</div><div style="font-size:12px;opacity:.78">{_escape(description)}</div></div>')
+
+    def studio_card(title, children, subtitle=""):
+        items = [mo.Html(f'<div style="font-weight:700;font-size:14px;margin-bottom:3px">{_escape(title)}</div><div style="font-size:12px;opacity:.75">{_escape(subtitle)}</div>')] if title else []
+        return mo.vstack(items + list(children), gap=.55).style({"background":"var(--mai-card,rgba(128,128,128,.06))","border":"1px solid var(--mai-line,rgba(128,128,128,.25))","border-radius":"12px","padding":"14px","min-width":"0","box-sizing":"border-box"})
+
+    def studio_split(left, right, ratio=(7,3), minimum=(300,230)):
+        a = mo.as_html(left).text
+        b = mo.as_html(right).text
+        return mo.Html(f'<div style="display:flex;flex-wrap:wrap;align-items:flex-start;gap:14px;width:100%"><div style="flex:{ratio[0]} 1 {minimum[0]}px;min-width:min(100%,{minimum[0]}px)">{a}</div><div style="flex:{ratio[1]} 1 {minimum[1]}px;min-width:min(100%,{minimum[1]}px)">{b}</div></div>')
+
+    def studio_surface(body, theme):
+        palette = {
+            "자동": {"--mai-accent":"#8571d4","--mai-card":"rgba(128,128,128,.06)","--mai-line":"rgba(128,128,128,.25)"},
+            "다크": {"--mai-accent":"#b5a2ff","--mai-card":"#242735","--mai-line":"#41465a","background":"#171923","color":"#eef0f7","color-scheme":"dark"},
+            "라이트": {"--mai-accent":"#6748c5","--mai-card":"#ffffff","--mai-line":"#d9dce8","background":"#f3f4f8","color":"#202333","color-scheme":"light"},
+        }
+        return mo.as_html(body).style(dict(palette.get(theme,palette["자동"]), padding="14px", border_radius="16px", box_sizing="border-box", width="100%"))
+
+    return studio_heading, studio_card, studio_split, studio_surface
+
+@app.cell
 def _(mo, registry):
     chooser = mo.ui.dropdown(options={v['name']: k for k,v in registry.items() if v['available']}, value='ACE-Step 1.5 XL Turbo', label='사용 모델')
     select_button = mo.ui.button(value=0, on_click=lambda n: n+1, label='선택 모델 준비 및 시작', kind='success', full_width=True)
@@ -472,14 +498,14 @@ def _(get_stage):
     return (active_model,)
 
 @app.cell
-def _(mo, registry, chooser, select_button, change, remove, get_stage, manager):
+def _(mo, registry, chooser, select_button, change, remove, get_stage, manager, studio_heading, studio_card):
     _stage, _model = get_stage()
     _rows = [{'모델':v['name'], '용도':v['description'], '현재 사용 가능': '생성 · 편집 · 4B LM' if v['available'] else '통합 예정'} for v in registry.values()]
-    _items = [mo.md('**MusicAI Studio · v1.5 Beta.1 · nav.1**')]
+    _items = [studio_heading('MUSICAI / STUDIO', 'MusicAI Studio', 'v1.6 Alpha.1 · 음악 제작 작업 공간')]
     if _stage == 'preparing':
         _items.append(mo.md(f'## 모델 준비 중: {registry[_model]["name"]}\n요청을 받았습니다. 설치가 완료되면 음악 생성 화면으로 이동합니다.'))
     elif _stage == 'ready':
-        _items = [mo.hstack([mo.vstack([mo.md('**MusicAI STUDIO** · v1.5 Beta.1 · nav.1'),mo.md(f'{registry[_model]["name"]} · 4B LM · GPU 준비 완료')],gap=0),change],justify='space-between',align='center').style({'padding':'10px 14px','border-left':'4px solid #6495c9','border-radius':'8px','background':'rgba(100,149,201,.08)'}), remove]
+        _items = [studio_heading('MUSICAI / STUDIO', 'MusicAI Studio', f'v1.6 Alpha.1 · {registry[_model]["name"]} · 4B LM · GPU 로딩 완료 · Drive 연결됨')]
         if manager.selection_error:
             _items.append(mo.plain_text(manager.selection_error))
     else:
@@ -488,7 +514,7 @@ def _(mo, registry, chooser, select_button, change, remove, get_stage, manager):
             _items.extend([mo.md('**모델 준비 또는 정리 실패. 로그를 확인하세요.**'), mo.plain_text(manager.selection_error)])
     if _stage != 'ready' or '실패' in manager.log_status:
         _items.append(mo.md(manager.log_status))
-    mo.vstack(_items)
+    studio_card('', _items)
     return
 
 @app.cell
@@ -785,9 +811,13 @@ def _():
 
 @app.cell
 def _(mo, active_model):
-    workspace = mo.ui.tabs({'음악 생성':mo.md(''), '음악 편집':mo.md('')}, value='음악 생성') if active_model else None
-    workspace
+    workspace = mo.ui.radio(["음악 생성","음악 편집","라이브러리","설정"], value="음악 생성", label="작업 공간") if active_model else None
     return (workspace,)
+
+@app.cell
+def _(mo):
+    studio_theme = mo.ui.radio(["자동","다크","라이트"], value="자동", inline=True, label="작업 공간 테마")
+    return (studio_theme,)
 
 @app.cell
 def _(mo, active_model):
@@ -795,19 +825,19 @@ def _(mo, active_model):
     return get_page, set_page
 
 @app.cell
-def _(mo, workspace, get_page, set_page, inputs, text_inputs, duration_panel, bpm_panel, steps_panel, cfg_panel, lm_cfg_panel, temperature_panel, top_p_panel, top_k_panel, advanced_panel, action_panel, active_model, advanced_inputs, collect_settings, get_duration, get_bpm, get_steps, get_cfg, get_lm_cfg, get_temperature, get_top_p, get_top_k):
+def _(mo, get_page, set_page, inputs, text_inputs, duration_panel, bpm_panel, steps_panel, cfg_panel, lm_cfg_panel, temperature_panel, top_p_panel, top_k_panel, advanced_panel, action_panel, active_model, advanced_inputs, collect_settings, get_duration, get_bpm, get_steps, get_cfg, get_lm_cfg, get_temperature, get_top_p, get_top_k, studio_card, studio_heading, studio_split):
     _screen = None
-    if active_model is not None and workspace.value == '음악 생성':
+    if active_model is not None:
         _names = ['기본 설정','고급 설정','생성 확인']
         _page = get_page()
         _index = _names.index(_page)
         _total = int(inputs.value['count'])*int(inputs.value['repeats'])
-        _basic = mo.vstack([mo.hstack([text_inputs, mo.vstack([duration_panel,bpm_panel,steps_panel], gap=0.5)], widths=[7,3], align='start'), inputs, mo.md(f'**총 {_total}곡** · 생성 요청 설정')], gap=0.5).style({'padding':'12px','border':'1px solid rgba(128,128,128,.25)','border-radius':'10px'})
-        _advanced = mo.hstack([mo.vstack([p for p in [cfg_panel,lm_cfg_panel,temperature_panel,top_p_panel,top_k_panel] if p is not None], gap=0.5), advanced_panel], widths=[5,5], align='start').style({'padding':'12px','border':'1px solid rgba(128,128,128,.25)','border-radius':'10px'})
+        _basic = mo.vstack([studio_split(studio_card('음악 설명 · 가사', [text_inputs], '분위기, 악기, 장르, 보컬을 입력하세요.'), studio_card('기본 파라미터', [duration_panel,bpm_panel,steps_panel], '슬라이더 또는 숫자 직접 입력')), studio_card('출력 및 배치', [inputs, mo.md(f'**총 {_total}곡** · {inputs.value["count"]}곡 × {inputs.value["repeats"]}회')])], gap=.7)
+        _advanced = studio_split(studio_card('추론 파라미터', [p for p in [cfg_panel,lm_cfg_panel,temperature_panel,top_p_panel,top_k_panel] if p is not None]), studio_card('언어 모델 · 생성 옵션', [advanced_panel]), ratio=(1,1))
         try:
             _settings = collect_settings(active_model, inputs, text_inputs, get_duration, get_bpm, get_steps, get_cfg, get_lm_cfg, get_temperature, get_top_p, get_top_k, advanced_inputs)
             _summary = mo.md(f'**{"연주곡" if _settings["instrumental"] else "가사·보컬"} · {_settings["duration"]}초 · BPM {_settings["bpm"] if _settings["bpm"] is not None else "자동"}**  \n**{_settings["count"]}곡 × {_settings["repeats"]}회 = {_total}곡** · {_settings["format"]} · Drive {"ON" if _settings["save"] else "OFF"}  \n시드: {_settings["seed"] if _settings["seed"] is not None else "무작위"} · 추론 {_settings["inference_steps"]}단계')
-            _confirm = mo.vstack([_summary, mo.plain_text(_settings['prompt']), action_panel])
+            _confirm = studio_card('생성 요청 검토', [_summary, mo.plain_text(_settings['prompt']), action_panel], '확인 후 음악 생성을 시작하세요.')
         except Exception as _error:
             _confirm = mo.md(f'설정을 확인하세요: {_error}').callout(kind='warn')
         def _tab_changed(value):
@@ -824,11 +854,11 @@ def _(mo, workspace, get_page, set_page, inputs, text_inputs, duration_panel, bp
             return change
         prev_page = mo.ui.button(value=0, on_click=_move(-1), label='〈 이전', disabled=_index==0)
         next_page = mo.ui.button(value=0, on_click=_move(1), label='다음 〉', disabled=_index==2)
-        _screen = mo.vstack([studio_tabs, mo.hstack([prev_page,mo.md(f'{_index+1} / 3'),next_page], justify='space-between',align='center')], gap=0.5)
+        _screen = mo.vstack([studio_heading('01 / CREATE','음악 생성','프롬프트부터 출력 설정까지 · 3단계'), studio_tabs, mo.hstack([prev_page,mo.md(f'{_index+1} / 3'),next_page], justify='space-between',align='center')], gap=.7)
     else:
         studio_tabs, prev_page, next_page = None, None, None
-    _screen
-    return studio_tabs, prev_page, next_page
+    generation_panel = _screen
+    return studio_tabs, prev_page, next_page, generation_panel
 
 @app.cell
 def _(mo, active_model):
@@ -881,7 +911,7 @@ def _(mo, active_model, get_sources):
 @app.cell
 def _(mo, active_model, registry):
     if active_model:
-        edit_inputs=mo.md('{op}\n{prompt}\n{lyrics}\n{seconds} {loops} {strength}\n{steps} {cfg} {count} {seed}\n{save}').batch(
+        edit_inputs=mo.Html('<div style="display:grid;gap:12px"><div>{op}</div><div>{prompt}{lyrics}</div><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:12px">{seconds}{loops}{strength}{steps}{cfg}{count}{seed}</div><div>{save}</div></div>').batch(
             op=mo.ui.dropdown(options={'구간 재생성 (AI)':'repaint','뒤에 연장 (AI)':'extend_end','앞에 연장 (AI)':'extend_start','두 곡 AI 연결':'bridge','커버·스타일 변경 (AI)':'cover','두 곡 크로스페이드 (CPU)':'crossfade','잘라내기 (CPU)':'trim','루프 반복 (CPU)':'loop','페이드 인·아웃 (CPU)':'fade','피크 음량 정규화 (CPU)':'normalize'},value='구간 재생성 (AI)',label='편집 작업'),
             prompt=mo.ui.text_area(value='Continue the musical style naturally, preserve rhythm, timbre and mood, smooth transitions.',label='편집 프롬프트 (AI)',rows=3,full_width=True),
             lyrics=mo.ui.text_area(value='',label='가사 (공란 = 연주곡)',rows=2,full_width=True),
@@ -909,21 +939,99 @@ def _(mo):
     return (waveform_panel,)
 
 @app.cell
-def _(mo, workspace, active_model, get_sources, source_a_upload, source_b_upload, source_a_ref, source_b_ref, load_a, load_b, clear_b, edit_range, edit_inputs, edit_run, waveform_panel):
+def _(mo, active_model, get_sources, source_a_upload, source_b_upload, source_a_ref, source_b_ref, load_a, load_b, clear_b, edit_range, edit_inputs, edit_run, waveform_panel, studio_heading, studio_card, studio_split):
     _screen=None
-    if active_model and workspace.value=='음악 편집':
+    if active_model:
         _a,_b,_msg=get_sources()
-        _source_panel=mo.hstack([mo.vstack([mo.md('**SOURCE A · 원본**'),source_a_upload,source_a_ref,load_a],gap=.4),mo.vstack([mo.md('**SOURCE B · 연결용**'),source_b_upload,source_b_ref,mo.hstack([load_b,clear_b])],gap=.4)],widths=[1,1],align='start')
-        _items=[_source_panel,mo.md('업로드 > Drive 경로 > 최근 결과 번호 순으로 사용. 브라우저 파일은 최대 100MB.')]
+        _source_panel=studio_split(studio_card('A · 원본 음원',[source_a_upload,source_a_ref,load_a]), studio_card('B · 연결용 음원',[source_b_upload,source_b_ref,mo.hstack([load_b,clear_b])]),ratio=(1,1))
+        _items=[studio_heading('02 / EDIT','음악 편집','AI 생성 편집과 CPU 오디오 편집 · 원본 보존'),_source_panel,mo.md('업로드 > Drive 경로 > 최근 결과 번호 순으로 사용. 브라우저 파일 최대 100MB.')]
         if _msg: _items.append(mo.plain_text(_msg).callout(kind='warn'))
         if _a:
             _selection=edit_range.value if edit_range is not None else None
-            _items.extend([waveform_panel(_a,_selection),edit_range,mo.md('원본 A 미리 듣기 · 처음 30초'),mo.audio(src=_a['preview'])])
-        if _b: _items.extend([waveform_panel(_b),mo.md('원본 B 미리 듣기 · 처음 30초'),mo.audio(src=_b['preview'])])
+            _items.append(studio_card('타임라인 A', [waveform_panel(_a,_selection),edit_range,mo.md(f'**선택 구간:** {_selection[0]:.2f}초 – {_selection[1]:.2f}초 · {_selection[1]-_selection[0]:.2f}초') if _selection else mo.md('구간 선택 대기'),mo.md('원본 A 미리 듣기 · 처음 30초'),mo.audio(src=_a['preview'])]))
+        if _b: _items.append(studio_card('타임라인 B',[waveform_panel(_b),mo.md('원본 B 미리 듣기 · 처음 30초'),mo.audio(src=_b['preview'])]))
         if _a:
-            _items.extend([mo.md('**편집 설정** · AI 재생성 3~90초 / 전체 10~600초. CPU 편집은 선택 구간 또는 전체 A/B를 사용합니다.'),edit_inputs,edit_run])
+            _items.append(studio_card('편집 작업 설정',[edit_inputs,edit_run],'AI 재생성 3~90초 / 전체 10~600초 · CPU 편집은 선택 구간 또는 전체 A/B'))
         _screen=mo.vstack(_items,gap=.6).style({'padding':'12px','border':'1px solid rgba(128,128,128,.25)','border-radius':'12px'})
-    _screen
+    editor_panel = _screen
+    return (editor_panel,)
+
+@app.cell
+def _(mo, active_model):
+    library_scan = mo.ui.button(value=0,on_click=lambda n:n+1,label="Drive 음원 목록 새로고침",kind="neutral") if active_model else None
+    library_search = mo.ui.text(value="",label="파일명 검색",debounce=True,full_width=True) if active_model else None
+    return library_scan, library_search
+
+@app.cell
+def _(fs, manager, library_scan):
+    library_entries, library_error = [], ""
+    if library_scan is not None and library_scan.value:
+        try:
+            if manager.gen_thread is not None and manager.gen_thread.is_alive():
+                raise RuntimeError("생성 및 저장 완료 후 목록을 갱신하세요.")
+            if fs.exists("MusicAI/outputs"):
+                from pathlib import PurePosixPath as _PurePosixPath
+                _paths = fs.ls("MusicAI/outputs",detail=False)
+                library_entries = sorted({str(p) for p in _paths if str(p).startswith("MusicAI/outputs/") and len(_PurePosixPath(str(p)).parts)==3 and _PurePosixPath(str(p)).suffix.lower() in (".wav",".flac",".mp3",".ogg",".m4a",".aac")})
+        except Exception as _error:
+            library_error = str(_error)
+    return library_entries, library_error
+
+@app.cell
+def _(mo, library_entries, library_search):
+    _query = library_search.value.strip().casefold() if library_search is not None else ""
+    library_matches = [p for p in library_entries if _query in p.rsplit("/",1)[-1].casefold()]
+    _options = {p.rsplit("/",1)[-1]:p for p in library_matches[:200]}
+    library_pick = mo.ui.dropdown(options=_options,value=next(iter(_options)),label="Drive 음원",full_width=True) if _options else None
+    library_load = mo.ui.button(value=0,on_click=lambda n:n+1,label="선택 음원을 편집 A로 불러오기",kind="success") if _options else None
+    return library_matches, library_pick, library_load
+
+@app.cell
+def _(fs, manager, library_pick, library_load, get_sources, set_sources):
+    library_load_status = ""
+    if library_load is not None and library_load.value:
+        _token = (id(library_load),library_load.value)
+        if getattr(manager,"last_library_load",None)!=_token:
+            manager.last_library_load = _token
+            _a,_b,_msg = get_sources()
+            try:
+                _a = manager.load_edit_source(fs, [], library_pick.value, "0")
+                set_sources((_a,_b,""))
+                library_load_status = "원본 A 불러오기 완료 · 음악 편집 메뉴로 이동하세요."
+            except Exception as _error:
+                library_load_status = "불러오기 실패: " + str(_error)
+    return (library_load_status,)
+
+@app.cell
+def _(mo, manager, active_model, get_generation, library_scan, library_search, library_entries, library_error, library_matches, library_pick, library_load, library_load_status, studio_heading, studio_card):
+    library_panel = None
+    if active_model:
+        _phase,_token = get_generation()
+        _tracks = (manager.gen_result or {}).get("tracks",[]) if _phase=="done" else []
+        _recent = [mo.plain_text(f'{i+1:02d} · {t["path"].rsplit("/",1)[-1]} · {t.get("storage","로컬")}') for i,t in enumerate(_tracks)]
+        _items = [studio_heading('03 / LIBRARY','음악 라이브러리','최근 결과와 Google Drive 음원 탐색'),studio_card('최근 작업 결과',_recent or [mo.md('완료된 작업 결과가 아직 없습니다.')],'편집 메뉴에서 최근 결과 번호를 사용할 수 있습니다.')]
+        _drive = [library_scan,library_search,mo.md(f'전체 {len(library_entries)}개 · 검색 결과 {len(library_matches)}개 (최대 200개 선택 표시)')]
+        if library_error: _drive.append(mo.plain_text(library_error).callout(kind="warn"))
+        if library_pick is not None: _drive.extend([library_pick,library_load])
+        if library_load_status: _drive.append(mo.plain_text(library_load_status))
+        _items.append(studio_card('Drive 보관함',_drive,'MusicAI/outputs의 음원만 조회 · 메타데이터 파일 제외'))
+        library_panel = mo.vstack(_items,gap=.7)
+    return (library_panel,)
+
+@app.cell
+def _(mo, active_model, registry, studio_theme, change, remove, studio_heading, studio_card):
+    settings_panel = None
+    if active_model:
+        settings_panel = mo.vstack([studio_heading('04 / SETTINGS','스튜디오 설정','실행 모델과 작업 공간 관리'),studio_card('모델 및 실행 환경',[mo.md(f'**{registry[active_model]["name"]}** · 4B LM'),mo.md('Drive: MusicAI/outputs · MusicAI/logs'),remove,change,mo.md('생성·저장 중 모델을 변경하지 마세요.')]),studio_card('화면 테마',[studio_theme,mo.md('작업 공간의 표면 색상을 변경합니다. 기본 입력 위젯은 호스트 테마를 따를 수 있습니다.')])],gap=.7)
+    return (settings_panel,)
+
+@app.cell
+def _(mo, active_model, workspace, studio_theme, generation_panel, editor_panel, library_panel, settings_panel, studio_card, studio_split, studio_surface):
+    if active_model:
+        _pages = {"음악 생성":generation_panel,"음악 편집":editor_panel,"라이브러리":library_panel,"설정":settings_panel}
+        _nav = studio_card('WORKSPACE',[workspace,mo.md('**MusicAI Studio** · Alpha')])
+        _body = _pages.get(workspace.value) or generation_panel
+        studio_surface(studio_split(_nav,_body,ratio=(1,5),minimum=(150,360)),studio_theme.value)
     return
 
 @app.cell
@@ -1032,7 +1140,7 @@ def _(mo, active_model, get_generation, manager, result_track):
         if _r['ok'] or _r.get('tracks'):
             _title = '작업 완료' if _r['ok'] else '작업 중단 · 부분 결과 보존'
             _summary = mo.md(f'**{_title} · {len(_r["tracks"])}곡**  \n생성/편집 {_r["generation_seconds"]:.1f}초 · 저장/로그 {_r["save_seconds"]:.1f}초 · 전체 {_r["wall_seconds"]:.1f}초  \nDrive 성공 {_r["saved"]} / 실패 {_r["failed"]}')
-            _cards = [_summary]
+            _cards = [mo.Html('<div style="font-size:11px;font-weight:700;letter-spacing:.14em;color:#8571d4">NOW PLAYING / 작업 결과</div>'), _summary]
             if not _r['ok']:
                 _cards.append(mo.plain_text(_r['error']))
             if result_track is not None:
@@ -1042,7 +1150,7 @@ def _(mo, active_model, get_generation, manager, result_track):
                 except Exception as _error:
                     _cards.extend([result_track,mo.plain_text(f'Track {_i+1} 미리보기 실패: {_error} · {_track["storage"]}')])
             _cards.append(mo.accordion({'디버그 로그 위치':mo.plain_text(_r['debug'])}))
-            _screen = mo.vstack(_cards,gap=.5).style({'padding':'12px','border':'1px solid rgba(128,128,128,.25)','border-radius':'12px'})
+            _screen = mo.vstack(_cards,gap=.5).style({'padding':'16px','border':'1px solid rgba(128,128,128,.25)','border-radius':'14px','background':'rgba(128,128,128,.06)'})
         else:
             _screen = mo.vstack([mo.md('**작업 실패**'), mo.plain_text(_r['error']), mo.plain_text(_r['log']), mo.plain_text(_r['debug'])])
     _screen
