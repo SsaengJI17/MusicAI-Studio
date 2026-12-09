@@ -2,6 +2,31 @@ import marimo
 
 app = marimo.App(width="full")
 
+# Temporary GitHub Mirror probe. Independent of Drive and model cells.
+@app.cell
+def _():
+    import marimo as _mo
+    import os as _os
+    import sys as _sys
+    import uuid as _uuid
+    if not hasattr(_sys, "_musicai_mirror_probe_id"):
+        _sys._musicai_mirror_probe_id = _uuid.uuid4().hex[:12]
+    _mo.Html(f"""
+    <div style="display:flex;align-items:center;gap:16px;padding:12px;border:1px solid #d6b34c;border-radius:12px">
+      <svg xmlns="http://www.w3.org/2000/svg" width="120" height="90" viewBox="0 0 120 90" role="img" aria-label="바나나">
+        <path d="M12 23 Q34 64 78 51 Q99 44 106 16 L113 18 Q115 52 89 70 Q43 96 12 33 Z" fill="#f9ce42" stroke="#ad7d23" stroke-width="2"/>
+        <path d="M14 29 Q49 83 91 61 Q105 54 110 29" fill="none" stroke="#e1a92c" stroke-width="3" stroke-linecap="round"/>
+        <path d="M12 23 L8 18 L13 13 L19 22 M106 16 L107 8 L115 9 L113 18" fill="#8a6135" stroke="#79532b" stroke-width="2" stroke-linejoin="round"/>
+        <path d="M25 41 Q48 70 78 57" fill="none" stroke="#fff1a1" stroke-width="3" stroke-linecap="round"/>
+      </svg>
+      <div><b>🍌 GitHub Mirror TEST · banana.1</b><br>
+        <span>커널 ID: {_sys._musicai_mirror_probe_id} · PID: {_os.getpid()}</span><br>
+        <small>임시 테스트 · Drive 인증과 모델 초기화 코드 변경 없음</small></div>
+    </div>
+    """)
+    return
+
+
 @app.cell
 def _():
     import marimo as mo

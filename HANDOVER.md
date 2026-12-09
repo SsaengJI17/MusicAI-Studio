@@ -52,3 +52,7 @@ YouTube 영상(약 15~40분)용 BGM 제작을 위해 여러 짧은 음악을 대
 
 ## 복구
 main의 이전 Git 커밋에서 notebook.py 복구 가능. migration 당시 소스 blob c0be0e171320cecd4a82df1bde6771ffd08ea42a; Drive에 기존 v1.5 Beta.1과 v1.4 Beta.2 소스도 보존. 실제 음원·로그는 삭제하지 않는다.
+
+
+## 임시 Mirror 실험 (banana.1)
+현재 UI 버전은 그대로이며 첫 번째 독립 셀만 추가되어 총 51셀이다. 바나나 SVG와 커널 ID/PID가 표시된다. GitHub Mirror의 새로고침 없는 갱신 및 커널 유지 여부를 사용자와 확인한 후 제거한다. DEVLOG.md 참조. 기존 안정 notebook blob 9387e17b4713c9fcc77163742c7847fc8944ed67.
