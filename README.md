@@ -3,7 +3,7 @@ AI-powered music generation and editing studio built with marimo and ACE-Step.
 
 ## 실행 (molab)
 
-현재 버전: **v1.5 Beta.1 · GitHub migration**. GPU 편집 및 새 UI의 실제 molab 통합 테스트는 아직 완료되지 않았습니다.
+현재 버전: **v1.5 Beta.1 · nav.1**. GitHub Mirror 실행, 음악 생성 및 페이지 이동 수정 적용은 사용자 확인 완료. 전체 GPU 편집 및 UI 회귀 테스트는 아직 완료되지 않았습니다.
 
 1. [molab](https://molab.marimo.io/) 홈페이지의 새 노트북 메뉴에서 **Mirror from GitHub**를 선택합니다.
 2. `https://github.com/SsaengJI17/MusicAI-Studio/blob/main/notebook.py` 를 붙여넣습니다.
@@ -11,7 +11,7 @@ AI-powered music generation and editing studio built with marimo and ACE-Step.
 4. Google Drive 인증 셀을 실행하고 기존 MusicAI 폴더가 있는 계정으로 연결합니다. 필요한 경우 molab 패키지 관리자로 gdrive-fsspec을 설치합니다.
 5. XL Turbo 또는 XL SFT를 선택하여 모델을 준비합니다.
 
-기존 Drive 코드 로더 3개 셀은 필요하지 않습니다. 실행 중인 세션의 자동 갱신 및 재실행 동작은 별도 확인이 필요합니다. 작업 중 업데이트를 적용하지 마세요.
+기존 Drive 코드 로더 3개 셀은 필요하지 않습니다. nav.1은 페이지 새로고침으로 적용 성공을 확인했습니다. 실행 중인 세션의 자동 갱신 및 GPU 유지 여부는 미확인입니다. 작업 중 업데이트를 적용하지 마세요.
 
 ## 구성
 
@@ -30,3 +30,7 @@ AI-powered music generation and editing studio built with marimo and ACE-Step.
 ## 현재 기능
 
 연주곡·보컬 생성, 고급 설정, 고정/무작위 시드, 반복 배치, 병렬 Drive 저장, 구간 재생성, 앞뒤 연장, AI 연결, 커버, 크로스페이드, 잘라내기, 루프, 페이드, 피크 정규화. AI 편집 품질과 실제 UI는 검증 대기 상태입니다.
+
+## 개발 인수인계
+
+새 개발 세션은 [AGENTS.md](AGENTS.md), [HANDOVER.md](HANDOVER.md), [ARCHITECTURE.md](ARCHITECTURE.md), [TESTS.md](TESTS.md), [KNOWN_ISSUES.md](KNOWN_ISSUES.md), [ROADMAP.md](ROADMAP.md), [CHANGELOG.md](CHANGELOG.md)와 최신 notebook.py를 읽고 시작합니다.
