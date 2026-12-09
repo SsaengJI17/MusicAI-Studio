@@ -221,3 +221,31 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# MusicAI runtime artifacts and private data
+.env.*
+!.env.example
+secrets/
+credentials/
+credentials*.json
+client_secrets*.json
+client_secret*.json
+token*.json
+settings.yaml
+*.pem
+*.key
+outputs/
+logs/
+checkpoints/
+sources/
+edits/
+*.wav
+*.flac
+*.mp3
+*.ogg
+*.m4a
+*.aac
+*.safetensors
+*.ckpt
+*.pt
+*.pth
