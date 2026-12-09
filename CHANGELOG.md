@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.5 Beta.1 — nav.1
+- Allow the generation navigation cell to react to its own page-state updates; ignore unchanged boundary navigation.
+- Preserve existing generation and editing engines and all input controls.
+- Python compile and mocked navigation callbacks passed; live molab navigation needs confirmation.
+- User confirmed GitHub-mirrored notebook starts and generates music.
+
 ## v1.5 Beta.1 — GitHub migration
 - Import the existing Google Drive MusicAI v1.5 Beta.1 source into `notebook.py`.
 - Replace the injected `fs = None` placeholder with a standalone Google Drive authentication cell.
