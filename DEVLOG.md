@@ -143,3 +143,11 @@
 - 모든 생성/편집 결과에 배치 설정/모델/시드/샘플레이트/생성 시간 metadata 보존, 수동 저장 시 .json 동반 저장. 음원 저장과 JSON 저장 오류 구분, 원본 유지. 작업 중 저장 차단, 재실행으로 인한 중복 이벤트 방지. 동기식 Drive 복사 중 UI가 잠시 대기할 수 있음. 라이브러리 새로고침은 수동. 현재 작업 결과만 보존하는 기존 구조 유지: 새 작업 또는 2번 셀 재실행 전에 필요한 음원 저장/다운로드 필수. 자동 저장 요약 숫자는 자동 저장만 표시.
 - 로컬 py_compile 및 56셀/122 반환 이름 명시적 의존 DAG 검사 통과, AUDIO_SOURCE/WORKER_SOURCE 원본과 정확히 일치 및 compile 통과. 로컬 모의 FS와 실제 생성한 1초 WAV를 이용한 바이트 일치/JSON/한글/충돌/반복/잘못된 이름 및 경로/작업 중 차단/Drive 쓰기 실패/JSON 실패 경고/기존 자동 저장본 보존/버튼 이벤트 모의 테스트 통과. 실제 molab 및 GPU/Drive 음원 저장은 미검증(marimo 로컬 미설치).
 - Drive에 후보 신규 업로드, sha256 2a46854af98f980378f9995a9ab80ea74a2162b70ecd0578b24172a634b5171e 및 102359 bytes 확인. Alpha.3을 MusicAI_v16_alpha3.py로 보존, 후보를 MusicAI_Molab_Run.py로 교체, 목록 재확인(실행 파일 하나). 실제 Drive raw bytes Git blob e5a56835963e8583a14a6ace53cc7c0590b3bc77로 로컬과 일치. GitHub drive/MusicAI_v16_alpha4.py 배포 스냅샷. 2번 셀만 재실행(현재 미저장 결과 먼저 다운로드). 원래 인증 및 런처 변경 없음.
+
+
+## 2026-12-09 · v1.6 Alpha.5 로컬 결과 보관함
+- 사용자 다음 개발 요청. Alpha.4 수동 저장 기능의 실제 molab 테스트 확인은 아직 없음. 기존 최신 결과만 관리하던 구조에서 여러 작업 결과 보관으로 확장.
+- Manager에 작업별 UUID 및 UTC 기록, 메모리 보관함, /tmp/MusicAIStudio/result_history의 작업별 JSON 원자적 로컬 기록 추가. 완료/부분 성공 결과 보존, 중복 기록 방지, 신규 작업 시작 전 기존 결과 보존, 같은 서버에서 재실행 시 기록 읽기 및 이전 Manager 최신 결과 가져오기. 손상 기록은 경고하고 건너뜀. 오디오 파일 복사/삭제 없음. 서버 종료/임시 디스크 초기화 시 사라질 수 있음. 과거 Alpha.4에서 이미 화면이 사라진 결과를 자동 복구하는 기능은 없음.
+- 결과 보관함 작업 선택 드롭다운 및 작업별 곡 선택. 선택한 과거 결과 재생/다운로드/이름 지정 Drive 저장/A·B 보내기/설정 JSON 표시. 기존 편집 메뉴의 최근 결과 번호 직접 입력은 여전히 최신 작업 기준. 생성 중 보관함 숨김 및 저장 차단. 수동 저장 후 기록 갱신. 파일 소실 시 저장 버튼 비활성화. 라이브러리에 보관 작업/곡 수 표시. 자동 저장 기존 동작 유지. 디스크 자동 정리, 영구 보관, 과거 파일 누락 복원, 고급 파형/테마는 미구현.
+- 로컬 Python compile 및 명시적 57셀/124 반환 정의 그래프 검사 통과. AUDIO_SOURCE/WORKER_SOURCE 정확히 동일 및 compile 통과, collect_edit/collect_settings/normalize_number AST 동일. 모의 파일시스템/위젯 테스트: 작업 두 개 기록 및 중복 방지, 재로딩 및 수동 저장 기록 유지, 손상 manifest 경고, 과거 결과 선택/저장(실제 생성한 짧은 WAV 바이트 및 JSON 일치)/반복 저장, 과거 A/B 소스 경로 및 작업 중 차단 통과. 실제 marimo 및 GPU/Drive 음원 실환경은 미검증(marimo 로컬 미설치).
+- Drive 신규 후보 106675 bytes, SHA256 8fde8225563474f55559843d6119803015086f2f17fa6ff3ef19dd6027d50271 확인. 기존 Alpha.4를 MusicAI_v16_alpha4.py로 보존, 후보를 MusicAI_Molab_Run.py로 전환, 목록 재조회 실행명 유일 확인. 실제 Drive raw bytes Git blob 6f2e0d96e8690e518806f7084a418f93dda67653 로컬과 일치. GitHub drive/MusicAI_v16_alpha5.py 스냅샷. 현재 음원 저장 및 작업 종료 후 기존 2번 셀만 재실행.
