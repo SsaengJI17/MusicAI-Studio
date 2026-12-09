@@ -79,3 +79,11 @@
 - 사용자 확인: 인증 셀 호환 수정 후 Launcher에서 스튜디오 초기 화면 불러오기 성공, 모델 준비 및 시작 버튼 동작하지 않는다고 보고. Drive 최신 로그 검색 결과 이전 17:27 오류 이후 새 로그 없음. 기존 로그는 준비 종료/refresh 이후에 저장되어 버튼 이벤트 미전달인지 준비 중인지 단정 불가.
 - 모델 시작 버튼 on_click에서 직접 begin_prepare 및 set_stage 수행. 기존 별도 셀의 시작 이벤트 처리 제거(중복 방지), 모델 변경 로직 유지. 요청 접수 시 setup_start 로그 및 callback 예외 시 setup_request_error 로그 추가. 초기 선택 UI는 native mo.vstack 사용하고 클릭 횟수 표시. UI 버전 표기 start.1.
 - 공식 marimo App.embed 및 interactivity 문서 확인. 실제 molab의 이벤트 전달/상태 갱신은 아직 미검증. 기존 엔진 스크립트 변경 없음, 명시적 셀 인자/반환 그래프에서 중복/누락/순환 없음. Python compile 및 실제 marimo 테스트 미실시. 루트 notebook.py만 기능 수정, 두 launcher 파일 그대로. 업데이트 버튼으로 새 버전 적용 후 선택 모델 준비 및 시작 재시도; 로그/클릭 카운트/준비 상태를 확인. 실패 시 embed 이벤트 전달 자체를 별도로 진단.
+
+
+## 2026-12-09 · embed.1 이벤트 경로 진단
+- 사용자 보고: start.1 이후에도 모델 시작 불가 및 진행 로그 미표시. Drive 검색에서 기존 17:27 오류 이후 새로운 setup_start/setup_error 파일 없음. 이벤트 전달 실패 가능성 높으나 실제 클릭 전달 또는 커널 상태 미확인. 기존 GPU 오류 재발로 단정하지 않음.
+- marimo 공식 App.embed 문서 및 GitHub 0.25.2 AppKernelRunner/runtime.py 직접 확인: child context의 UI 이벤트를 부모 런타임에서 전달, 부모에서 app 전역 참조 셀 재실행. embedded runner는 stdout/stderr/stdin=None으로 구성되므로 기존 콘솔 출력이 보이지 않을 수 있음. 현 molab 설치 버전은 아직 미확인.
+- root notebook.py에 엔진과 독립적인 임시 버튼/클릭 카운트, marimo 버전 및 nvidia-smi 경로 표시 2셀 추가(기존 50셀 그대로). 기존 launcher에서 새로고침 없이 갱신 후 부모 버전 확인 및 자식 테스트 버튼 비교. GPU 설치 테스트는 버튼 전달 확인 이후에만 진행.
+- 별도 launcher/simple/notebook.py 추가: 사용자 기존 수동 2셀 방식에 가깝게 인증 고정, 일반 셀에서 다운로드·검증·import한 전역 studio_app을 다음 셀에서 embed. 버튼 콜백 안의 동적 import 및 state 기반 앱 교체를 제거한 대안. 업데이트는 다운로드 셀만 수동 재실행(실제 같은 SHA도 재실행 가능하므로 작업 중 금지). 런처 자체 native 테스트 버튼 포함. 기존 런처/스튜디오 엔진 유지. 이 대안도 embed 자체의 문제가 있으면 동일하게 실패할 수 있음.
+- 간소화 런처 Python py_compile 성공, 로컬 Git blob de148f9876f50569ea7f33cd004c57d68aa4de12 일치 확인. root 진단 추가분 외 변경 없음. marimo 미설치 및 GitHub DNS 연결 불가로 실제 런타임 실행/모델 테스트 미실시. 원인 확인 전 추가 엔진 수정하지 않음. 정상적인 작업이 필요하면 root notebook.py 직접 Mirror 실행(기존 재인증 문제 남음).

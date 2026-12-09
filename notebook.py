@@ -8,6 +8,19 @@ def _():
     return (mo,)
 
 @app.cell
+def _(mo):
+    import shutil as _shutil
+    import sys as _sys
+    studio_event_probe = mo.ui.button(value=0, on_click=lambda n: n + 1, label="스튜디오 버튼 연결 테스트")
+    mo.vstack([mo.md("**임시 진단 · embed.1**"), mo.plain_text(f"marimo: {mo.__version__} · GPU 명령: {_shutil.which('nvidia-smi') or '없음'} · Python: {_sys.version.split()[0]}"), studio_event_probe])
+    return (studio_event_probe,)
+
+@app.cell
+def _(mo, studio_event_probe):
+    mo.md(f"스튜디오 테스트 클릭: **{studio_event_probe.value}회**")
+    return
+
+@app.cell
 def _():
     # Google Drive is for audio and logs only. Never commit credentials.
     # Keep the imported class cell-local so launcher App.embed can override fs alone.
