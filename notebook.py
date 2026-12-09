@@ -475,11 +475,11 @@ def _(get_stage):
 def _(mo, registry, chooser, select_button, change, remove, get_stage, manager):
     _stage, _model = get_stage()
     _rows = [{'모델':v['name'], '용도':v['description'], '현재 사용 가능': '생성 · 편집 · 4B LM' if v['available'] else '통합 예정'} for v in registry.values()]
-    _items = [mo.md('**MusicAI Studio · v1.5 beta.1**')]
+    _items = [mo.md('**MusicAI Studio · v1.5 Beta.1 · nav.1**')]
     if _stage == 'preparing':
         _items.append(mo.md(f'## 모델 준비 중: {registry[_model]["name"]}\n요청을 받았습니다. 설치가 완료되면 음악 생성 화면으로 이동합니다.'))
     elif _stage == 'ready':
-        _items = [mo.hstack([mo.vstack([mo.md('**MusicAI STUDIO** · v1.5 Beta.1'),mo.md(f'{registry[_model]["name"]} · 4B LM · GPU 준비 완료')],gap=0),change],justify='space-between',align='center').style({'padding':'10px 14px','border-left':'4px solid #6495c9','border-radius':'8px','background':'rgba(100,149,201,.08)'}), remove]
+        _items = [mo.hstack([mo.vstack([mo.md('**MusicAI STUDIO** · v1.5 Beta.1 · nav.1'),mo.md(f'{registry[_model]["name"]} · 4B LM · GPU 준비 완료')],gap=0),change],justify='space-between',align='center').style({'padding':'10px 14px','border-left':'4px solid #6495c9','border-radius':'8px','background':'rgba(100,149,201,.08)'}), remove]
         if manager.selection_error:
             _items.append(mo.plain_text(manager.selection_error))
     else:
@@ -791,7 +791,7 @@ def _(mo, active_model):
 
 @app.cell
 def _(mo, active_model):
-    get_page, set_page = mo.state('기본 설정')
+    get_page, set_page = mo.state('기본 설정', allow_self_loops=True)
     return get_page, set_page
 
 @app.cell
@@ -817,7 +817,9 @@ def _(mo, workspace, get_page, set_page, inputs, text_inputs, duration_panel, bp
         def _move(delta):
             def change(n):
                 index = _names.index(get_page())
-                set_page(_names[max(0,min(2,index+delta))])
+                target = _names[max(0, min(len(_names)-1, index+delta))]
+                if target != get_page():
+                    set_page(target)
                 return n+1
             return change
         prev_page = mo.ui.button(value=0, on_click=_move(-1), label='〈 이전', disabled=_index==0)
