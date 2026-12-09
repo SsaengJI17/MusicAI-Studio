@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.6 Alpha.1 — workspace redesign (2026-12-09)
+- Full-width workspace with four-page sidebar, reusable cards and responsive layouts.
+- Preserve generation steps and settings; reorganize editor sources, waveform and parameter sections.
+- Add automatic/dark/light workspace surface themes and separate settings page.
+- Add read-only Drive audio listing, filename search, selection and load into edit source A.
+- Keep progress/result player outside navigation shell. Browser playback continuity not yet verified.
+- Preserve embedded audio/GPU scripts and settings collectors. Explicit cell graph checked; Python and real molab tests not run.
+- Record development session and rollback reference in DEVLOG.md.
+
 ## v1.5 Beta.1 — nav.1
 - Allow the generation navigation cell to react to its own page-state updates; ignore unchanged boundary navigation.
 - Preserve existing generation and editing engines and all input controls.

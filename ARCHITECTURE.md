@@ -1,4 +1,4 @@
-# 현재 아키텍처 (v1.5 Beta.1 nav.1)
+# 아키텍처 (v1.6 Alpha.1 및 기존 엔진 기준)
 
 ## 실행 구조
 GitHub main/notebook.py → molab marimo (UI/상태/Manager) → 별도 Python 3.12 worker (ACE-Step/GPU) → 임시 음원 → Drive 업로드 전용 스레드 → MusicAI/outputs 및 MusicAI/logs.
@@ -49,3 +49,10 @@ MusicAI/outputs/<UUID>_<filename>과 .json 메타데이터. 메타데이터에 �
 
 ## 향후 분리안
 notebook.py (배포 진입점), musicai/engine, models, audio, storage, ui, tests. 멀티파일 Mirror/import 검증 후 단계적 분리. 먼저 안정적인 API 경계를 설계하고 UI 교체와 엔진 변경을 분리한다.
+
+## v1.6 Alpha.1 UI 계층
+- studio_heading/card/split/surface: 공통 HTML/CSS 및 marimo 레이아웃 조합. 단일 notebook.py 유지, 외부 JS/CSS 파일 및 새 의존성 없음.
+- workspace 라디오와 studio_theme은 별도 안정 셀. generation_panel/editor_panel/library_panel/settings_panel을 별도 구성한 후 shell 셀에서 선택 화면만 표시. 엔진과 생성 입력 객체는 탐색/테마 셀에 의존하지 않는다. shell 자체는 패널 변경에 따라 재렌더링될 수 있다.
+- 결과 플레이어와 진행률은 독립 출력 셀. 화면 이동에 따른 실제 재생 지속은 브라우저 검증 전 보장하지 않음.
+- library_scan은 명시적 버튼으로 fs.ls('MusicAI/outputs',detail=False) 호출. 허용 확장자 및 직속 경로만 필터. 파일명 검색, 최대 200개 선택, 기존 Manager.load_edit_source로 원본 A 설정. Drive 쓰기/삭제 기능 없음. 최근 작업 결과는 기존 manager.gen_result에서 읽음.
+- 다크/라이트는 shell 표면 스타일만 변경. marimo 위젯/외부 헤더와 플레이어는 호스트 스타일의 영향을 받는다.
