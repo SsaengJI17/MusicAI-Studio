@@ -453,9 +453,29 @@ def _(mo):
     return studio_heading, studio_card, studio_split, studio_surface
 
 @app.cell
-def _(mo, registry):
+def _(mo, registry, manager, fs, set_stage):
     chooser = mo.ui.dropdown(options={v['name']: k for k,v in registry.items() if v['available']}, value='ACE-Step 1.5 XL Turbo', label='사용 모델')
-    select_button = mo.ui.button(value=0, on_click=lambda n: n+1, label='선택 모델 준비 및 시작', kind='success', full_width=True)
+
+    def _start_model(n):
+        # Execute the start action in the UI callback, not a second reactive cell.
+        try:
+            if manager.active_model is not None:
+                return n + 1
+            if manager.setup_thread is not None and manager.setup_thread.is_alive():
+                return n + 1
+            _model = chooser.value
+            if manager.begin_prepare(_model):
+                manager.last_selection = n + 1
+                set_stage(('preparing', _model))
+                manager.save_debug(fs, 'setup_start', '모델 시작 버튼 요청 접수')
+        except Exception as _error:
+            manager.selection_error = str(_error)
+            if manager.setup_thread is None or not manager.setup_thread.is_alive():
+                set_stage(('error', None))
+            manager.save_debug(fs, 'setup_request_error', str(_error))
+        return n + 1
+
+    select_button = mo.ui.button(value=0, on_click=_start_model, label='선택 모델 준비 및 시작', kind='success', full_width=True)
     change = mo.ui.button(value=0, on_click=lambda n: n+1, label='모델 선택 화면으로 돌아가기')
     remove = mo.ui.checkbox(value=True, label='변경 시 기존 음악 모델 가중치 삭제 (공통 필수 모델과 음원 유지)')
     return chooser, select_button, change, remove
@@ -466,8 +486,7 @@ def _(mo):
     return get_stage, set_stage
 
 @app.cell
-def _(chooser, select_button, change, remove, manager, set_stage, set_generation):
-    _select = select_button.value
+def _(change, remove, manager, set_stage, set_generation):
     _change = change.value
     if _change and manager.last_switch != _change:
         manager.last_switch = _change
@@ -481,15 +500,6 @@ def _(chooser, select_button, change, remove, manager, set_stage, set_generation
             except Exception as _error:
                 manager.selection_error = str(_error)
                 print(manager.selection_error, flush=True)
-    elif _select and manager.last_selection != _select:
-        manager.last_selection = _select
-        if manager.active_model is None:
-            try:
-                if manager.begin_prepare(chooser.value):
-                    set_stage(('preparing', chooser.value))
-            except Exception as _error:
-                manager.selection_error = str(_error)
-                set_stage(('error', None))
     return
 
 @app.cell
@@ -502,20 +512,21 @@ def _(get_stage):
 def _(mo, registry, chooser, select_button, change, remove, get_stage, manager, studio_heading, studio_card):
     _stage, _model = get_stage()
     _rows = [{'모델':v['name'], '용도':v['description'], '현재 사용 가능': '생성 · 편집 · 4B LM' if v['available'] else '통합 예정'} for v in registry.values()]
-    _items = [studio_heading('MUSICAI / STUDIO', 'MusicAI Studio', 'v1.6 Alpha.1 · 음악 제작 작업 공간')]
+    _items = [studio_heading('MUSICAI / STUDIO', 'MusicAI Studio', 'v1.6 Alpha.1 · start.1 · 음악 제작 작업 공간')]
     if _stage == 'preparing':
         _items.append(mo.md(f'## 모델 준비 중: {registry[_model]["name"]}\n요청을 받았습니다. 설치가 완료되면 음악 생성 화면으로 이동합니다.'))
     elif _stage == 'ready':
-        _items = [studio_heading('MUSICAI / STUDIO', 'MusicAI Studio', f'v1.6 Alpha.1 · {registry[_model]["name"]} · 4B LM · GPU 로딩 완료 · Drive 연결됨')]
+        _items = [studio_heading('MUSICAI / STUDIO', 'MusicAI Studio', f'v1.6 Alpha.1 · start.1 · {registry[_model]["name"]} · 4B LM · GPU 로딩 완료 · Drive 연결됨')]
         if manager.selection_error:
             _items.append(mo.plain_text(manager.selection_error))
     else:
-        _items.extend([mo.md('모델을 선택하기 전에는 다운로드하지 않습니다.'), mo.ui.table(_rows, selection=None), chooser, select_button, mo.md(f'선택한 모델: **{registry[chooser.value]["name"]}**'), mo.md('음악 생성 · 가사/보컬 · AI 편집 · CPU 편집')])
+        _items.extend([mo.md('모델을 선택하기 전에는 다운로드하지 않습니다.'), mo.ui.table(_rows, selection=None), chooser, select_button, mo.md(f'선택한 모델: **{registry[chooser.value]["name"]}** · 시작 버튼 클릭: {select_button.value}회'), mo.md('음악 생성 · 가사/보컬 · AI 편집 · CPU 편집')])
         if manager.selection_error:
             _items.extend([mo.md('**모델 준비 또는 정리 실패. 로그를 확인하세요.**'), mo.plain_text(manager.selection_error)])
     if _stage != 'ready' or '실패' in manager.log_status:
         _items.append(mo.md(manager.log_status))
-    studio_card('', _items)
+    # Keep the initial interactive controls in a native layout.
+    mo.vstack(_items, gap=.7)
     return
 
 @app.cell

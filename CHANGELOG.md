@@ -49,3 +49,9 @@
 - root notebook.py 인증 셀의 GoogleDriveFileSystem import를 _DriveFS로 변경해 셀 로컬 처리, 외부 정의는 fs만 남도록 수정. 기존 런처의 embed(defs={'fs': drive_fs}) 그대로 사용. 사용자에게 페이지 새로고침 없이 기존 런처 실행/갱신 버튼 재시도 안내. 엔진/UI/Drive 설정 및 두 런처 파일 변경 없음.
 - 사용자 제공 기존 TradeAI 로더 구조: 1번 셀에서 fs 인증, 2번 셀에서 Drive 파일 bytes 읽기 및 SHA256 표시 후 exec(compile(source,path,'exec'), {'__name__':'__main__','__file__':path,'fs':fs}). 필요시 2번만 재실행. 현재 MusicAI는 marimo App 파일이므로 직접 exec 대신 embed로 UI와 반응성 유지. 인증 분리 목표는 동일.
 - 검사: 원본 대비 인증 셀의 지정 치환 외 전체 문자열 동일, GitHub readback 확인 예정. 로컬 marimo 미설치로 실제 embed/재인증/모델 실행은 미검증. 버튼 표시는 사용자 확인, 전체 실행 성공으로 기록하지 않음.
+
+
+## 2026-12-09 · Alpha.1 start.1 (Launcher 모델 시작 진단)
+- 사용자 확인: 인증 셀 호환 수정 후 Launcher에서 스튜디오 초기 화면 불러오기 성공, 모델 준비 및 시작 버튼 동작하지 않는다고 보고. Drive 최신 로그 검색 결과 이전 17:27 오류 이후 새 로그 없음. 기존 로그는 준비 종료/refresh 이후에 저장되어 버튼 이벤트 미전달인지 준비 중인지 단정 불가.
+- 모델 시작 버튼 on_click에서 직접 begin_prepare 및 set_stage 수행. 기존 별도 셀의 시작 이벤트 처리 제거(중복 방지), 모델 변경 로직 유지. 요청 접수 시 setup_start 로그 및 callback 예외 시 setup_request_error 로그 추가. 초기 선택 UI는 native mo.vstack 사용하고 클릭 횟수 표시. UI 버전 표기 start.1.
+- 공식 marimo App.embed 및 interactivity 문서 확인. 실제 molab의 이벤트 전달/상태 갱신은 아직 미검증. 기존 엔진 스크립트 변경 없음, 명시적 셀 인자/반환 그래프에서 중복/누락/순환 없음. Python compile 및 실제 marimo 테스트 미실시. 루트 notebook.py만 기능 수정, 두 launcher 파일 그대로. 업데이트 버튼으로 새 버전 적용 후 선택 모델 준비 및 시작 재시도; 로그/클릭 카운트/준비 상태를 확인. 실패 시 embed 이벤트 전달 자체를 별도로 진단.
