@@ -439,7 +439,7 @@ def _(mo):
     def studio_split(left, right, ratio=(7,3), minimum=(300,230)):
         a = mo.as_html(left).text
         b = mo.as_html(right).text
-        return mo.Html(f'<div style="display:flex;flex-wrap:wrap;align-items:flex-start;gap:14px;width:100%"><div style="flex:{ratio[0]} 1 {minimum[0]}px;min-width:min(100%,{minimum[0]}px)">{a}</div><div style="flex:{ratio[1]} 1 {minimum[1]}px;min-width:min(100%,{minimum[1]}px)">{b}</div></div>')
+        return mo.Html(f'<div style="display:flex;flex-wrap:wrap;align-items:flex-start;gap:14px;width:100%"><div style="flex:{ratio[0]} 1 {minimum[0]}px;min-width:min(100%,{minimum[0]}px);overflow-wrap:anywhere">{a}</div><div style="flex:{ratio[1]} 1 {minimum[1]}px;min-width:min(100%,{minimum[1]}px);overflow-wrap:anywhere">{b}</div></div>')
 
     def studio_surface(body, theme):
         palette = {
@@ -447,7 +447,7 @@ def _(mo):
             "다크": {"--mai-accent":"#b5a2ff","--mai-card":"#242735","--mai-line":"#41465a","background":"#171923","color":"#eef0f7","color-scheme":"dark"},
             "라이트": {"--mai-accent":"#6748c5","--mai-card":"#ffffff","--mai-line":"#d9dce8","background":"#f3f4f8","color":"#202333","color-scheme":"light"},
         }
-        return mo.as_html(body).style(dict(palette.get(theme,palette["자동"]), padding="14px", border_radius="16px", box_sizing="border-box", width="100%"))
+        return mo.as_html(body).style(dict(palette.get(theme,palette["자동"]), **{"padding":"14px","border-radius":"16px","box-sizing":"border-box","width":"100%"}))
 
     return studio_heading, studio_card, studio_split, studio_surface
 
@@ -988,7 +988,7 @@ def _(mo, library_entries, library_search):
 
 @app.cell
 def _(fs, manager, library_pick, library_load, get_sources, set_sources):
-    library_load_status = ""
+    library_load_status = getattr(manager,"library_load_status","") if library_load is not None else ""
     if library_load is not None and library_load.value:
         _token = (id(library_load),library_load.value)
         if getattr(manager,"last_library_load",None)!=_token:
@@ -1000,6 +1000,7 @@ def _(fs, manager, library_pick, library_load, get_sources, set_sources):
                 library_load_status = "원본 A 불러오기 완료 · 음악 편집 메뉴로 이동하세요."
             except Exception as _error:
                 library_load_status = "불러오기 실패: " + str(_error)
+            manager.library_load_status = library_load_status
     return (library_load_status,)
 
 @app.cell
