@@ -93,3 +93,9 @@
 - 연결된 Drive에서 MusicAI 폴더/직접 자식/config 및 파일명 MusicAI/.py/버전명/휴지통 검색 수행, 과거 실행용 Python 파일을 찾지 못함. GitHub migration blob c0be0e171320cecd4a82df1bde6771ffd08ea42a 직접 확인: 이미 marimo.App 데코레이터 및 app.run()을 사용하는 독립형 노트북. 원래 Drive 실행 스크립트로 간주할 수 없음. Library 제목 검색도 결과 없음. 로컬 컨테이너는 GitHub DNS 실패 및 marimo 미설치 확인.
 - 사용자가 제공한 TradeAI 예시의 인증/exec 분리 구조를 참고하되 MusicAI 원래 코드와 로더를 확보하기 전에는 동작한다고 주장하거나 기존 notebook.py를 그대로 exec 배포하지 않는다. Drive의 기존 데이터, 코드 파일, 로그 변경/삭제 없음. 실행용 Drive 배포는 아직 미완료. DRIVE_RECOVERY.md의 원본 확인 단계 참조.
 - 앞으로 Drive 실행 코드 수정/배포를 우선하고, 주요 변경 단위마다 GitHub에 실제 소스 스냅샷과 DEVLOG/HANDOVER/TESTS 등 기록을 함께 반영한다. 별도 자동 예약 작업은 설정하지 않음. 인증정보/개인 음원/로그 공개 금지.
+
+
+## 2026-12-09 · Drive 원본 발견 (앞선 미발견 기록 정정)
+- 일반 Drive search에서는 text/x-python 파일이 누락됐으나 MusicAI 폴더 list_folder_page에서 실행용 MusicAI_Molab_Run.py 및 13개 과거 버전/배포 테스트 파일을 확인. 원본 실행용 및 MusicAI_v15_beta1.py를 실제 로컬 파일로 확보하고 읽음. 두 파일 모두 79,291 bytes, SHA256 7e5573c90a6899c4f73cc2884c2ba3dd56640f3f52d5d633e794d11e013450e0, v1.5 Beta.1, 41셀. Python compile 성공. deployment_v02.py 역시 5셀 및 compile 성공.
+- 중요 정정: 원래 MusicAI Drive 소스도 marimo.App/@app.cell/app.run() 구조이다. fs=None 셀에 외부에서 인증 객체를 공급하는 형태이며 deployment_v02.py도 동일한 구조에 버튼 클릭 카운트가 있다. 따라서 기존 MusicAI가 TradeAI 예시처럼 직접 exec만 했다고 단정할 수 없다. 실제 예전 외부 3셀 로더는 아직 확보하지 못했다. 원본 실행 코드 발견과 실제 로더 복구/실환경 정상작동은 구분할 것.
+- Drive 원본은 변경하지 않음. 우선 기존 실행용 파일을 기반으로 예전 외부 로더를 확인하고 복구. Alpha.1 이식은 그 이후 별도 단계.
