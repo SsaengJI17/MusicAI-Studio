@@ -91,3 +91,11 @@ AI 연장/두 곡 연결은 repaint 응용 구현이다. 자연스러운 연결�
 - 연결된 Drive에서 MusicAI 폴더/직접 자식/config 및 파일명 MusicAI/.py/버전명/휴지통 검색 수행, 과거 실행용 Python 파일을 찾지 못함. GitHub migration blob c0be0e171320cecd4a82df1bde6771ffd08ea42a 직접 확인: 이미 marimo.App 데코레이터 및 app.run()을 사용하는 독립형 노트북. 원래 Drive 실행 스크립트로 간주할 수 없음. Library 제목 검색도 결과 없음. 로컬 컨테이너는 GitHub DNS 실패 및 marimo 미설치 확인.
 - 사용자가 제공한 TradeAI 예시의 인증/exec 분리 구조를 참고하되 MusicAI 원래 코드와 로더를 확보하기 전에는 동작한다고 주장하거나 기존 notebook.py를 그대로 exec 배포하지 않는다. Drive의 기존 데이터, 코드 파일, 로그 변경/삭제 없음. 실행용 Drive 배포는 아직 미완료. DRIVE_RECOVERY.md의 원본 확인 단계 참조.
 - 앞으로 Drive 실행 코드 수정/배포를 우선하고, 주요 변경 단위마다 GitHub에 실제 소스 스냅샷과 DEVLOG/HANDOVER/TESTS 등 기록을 함께 반영한다. 별도 자동 예약 작업은 설정하지 않음. 인증정보/개인 음원/로그 공개 금지.
+
+
+## 2026-12-09 · Drive 복구 사용자 확인 및 nav.1 재적용
+- 사용자: 기존 Drive 방식 복귀 후 다음/이전 버튼과 페이지 숫자를 제외하면 잘 작동하는 것으로 보고. 음악 편집 UI/UX는 사용하기 어렵고 나중에 개선 필요. 전체 생성·저장·편집 세부 통과로 확대 해석하지 않음.
+- MusicAI 폴더 직접 목록에서 실행 원본 79,291 B 및 v15_beta1 백업 확인. 이전 nav.1 GitHub 수정(5023148f3f47adec6f31ed07ef8a94935d1112d6)의 allow_self_loops=True 및 동일 상태 재설정 방지/경계 처리 누락을 로컬 원본에서 확인. 로컬 원본/백업 SHA256 동일 7e5573c90a6899c4f73cc2884c2ba3dd56640f3f52d5d633e794d11e013450e0.
+- 사용자 환경의 fs를 사용하는 1회 패치 준비: 원본 백업 SHA 검증, 변경 대상 정확히 1회씩 일치, 작업 중 차단, 기존 실행 파일과 원본 일치 검사, 컴파일, Drive 저장 후 바이트 재조회, 중복 적용 방지. 기존 백업 변경 없음. nav.1 표시 및 로그 버전 반영. 로컬 수정본 SHA256 dabd9bdf121b97642f25fb65f3fe93c0fd8da16df427c5e2d7a8c633e502741d (79,423 B), git blob c1b3c298de357d4e7cf3ba78113ee17a28e34121. Python compile, 모의 파일시스템 저장/재조회/중복/다른 파일 거부/작업 중 거부 통과; AUDIO_SOURCE/WORKER_SOURCE 문자열 불변 및 compile 통과. 실제 Drive 적용은 사용자 실행 전까지 미완료, molab 상호작용 미검증.
+- GitHub에 로컬 수정본과 동일한 Git blob의 drive/MusicAI_v15_beta1_nav1.py 스냅샷 보존.
+- 편집 UI 후속: 원본 선택(Drive 라이브러리/업로드/최근 음원) → 파형과 듣기/구간 지정 → 작업별 필요한 옵션만 → 결과 미리듣기·저장. AI/CPU 분리와 원본 보존, 진행 상태를 명확히 표시. 이번 패치에서 편집 기능/UI 변경하지 않음. v1.6 Alpha.1 후보 역시 기존 실행 원본에 미적용.

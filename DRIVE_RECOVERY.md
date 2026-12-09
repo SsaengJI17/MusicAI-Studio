@@ -31,3 +31,11 @@ _()
 - 원래 Drive 실행 파일 MusicAI/MusicAI_Molab_Run.py 및 v15_beta1 백업 확인: 동일 79291 bytes, SHA256 7e5573c90a6899c4f73cc2884c2ba3dd56640f3f52d5d633e794d11e013450e0. 로컬에서 두 파일 및 deployment_v02 Python compile 성공. 원본 파일은 수정하지 않음.
 - 사용자의 기존 개인 molab MusicAI v2/v1 노트북이 목록에 남아 있음을 확인. 개별 노트북 내부 로더 코드는 아직 조회하지 못함. v2 기존 로더로 v1.5 실행을 먼저 복구하고, 다음에 후보 파일을 선택하여 비교. 개인 노트북 주소는 공개 repo에 기록하지 않음.
 - drive/MusicAI_v16_alpha1.py 추가: Alpha.1 notebook.py에서 인증 셀만 원래 Drive 방식 fs=None으로 치환. 나머지 소스 정확히 동일. 명시적 셀 반환/인자 그래프 검사 50셀, 108개 반환 이름, 중복/누락/순환 없음. 후보는 GitHub 스냅샷이며 현재 Drive 실행 파일을 변경하지 않았음. 현재 연결 도구에는 생성한 임의 소스 바이트를 Drive에 직접 업로드할 수 있는 확인된 파일 참조가 없어 별도 배포 필요. 원본 로더로 v1.5 동작 확인 전 기존 실행 파일 교체 금지. 실제 molab 검증 및 후보 Python compile 미실시. GitHub raw 네트워크 DNS 실패와 marimo 미설치 로컬 확인.
+
+
+## 2026-12-09 · Drive 복구 사용자 확인 및 nav.1 재적용
+- 사용자: 기존 Drive 방식 복귀 후 다음/이전 버튼과 페이지 숫자를 제외하면 잘 작동하는 것으로 보고. 음악 편집 UI/UX는 사용하기 어렵고 나중에 개선 필요. 전체 생성·저장·편집 세부 통과로 확대 해석하지 않음.
+- MusicAI 폴더 직접 목록에서 실행 원본 79,291 B 및 v15_beta1 백업 확인. 이전 nav.1 GitHub 수정(5023148f3f47adec6f31ed07ef8a94935d1112d6)의 allow_self_loops=True 및 동일 상태 재설정 방지/경계 처리 누락을 로컬 원본에서 확인. 로컬 원본/백업 SHA256 동일 7e5573c90a6899c4f73cc2884c2ba3dd56640f3f52d5d633e794d11e013450e0.
+- 사용자 환경의 fs를 사용하는 1회 패치 준비: 원본 백업 SHA 검증, 변경 대상 정확히 1회씩 일치, 작업 중 차단, 기존 실행 파일과 원본 일치 검사, 컴파일, Drive 저장 후 바이트 재조회, 중복 적용 방지. 기존 백업 변경 없음. nav.1 표시 및 로그 버전 반영. 로컬 수정본 SHA256 dabd9bdf121b97642f25fb65f3fe93c0fd8da16df427c5e2d7a8c633e502741d (79,423 B), git blob c1b3c298de357d4e7cf3ba78113ee17a28e34121. Python compile, 모의 파일시스템 저장/재조회/중복/다른 파일 거부/작업 중 거부 통과; AUDIO_SOURCE/WORKER_SOURCE 문자열 불변 및 compile 통과. 실제 Drive 적용은 사용자 실행 전까지 미완료, molab 상호작용 미검증.
+- GitHub에 로컬 수정본과 동일한 Git blob의 drive/MusicAI_v15_beta1_nav1.py 스냅샷 보존.
+- 편집 UI 후속: 원본 선택(Drive 라이브러리/업로드/최근 음원) → 파형과 듣기/구간 지정 → 작업별 필요한 옵션만 → 결과 미리듣기·저장. AI/CPU 분리와 원본 보존, 진행 상태를 명확히 표시. 이번 패치에서 편집 기능/UI 변경하지 않음. v1.6 Alpha.1 후보 역시 기존 실행 원본에 미적용.
