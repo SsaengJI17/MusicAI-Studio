@@ -55,10 +55,16 @@ main의 이전 Git 커밋에서 notebook.py 복구 가능. migration 당시 소�
 
 
 ## 임시 Mirror 실험 (banana.1)
-현재 UI 버전은 그대로이며 첫 번째 독립 셀만 추가되어 총 51셀이다. 바나나 SVG와 커널 ID/PID가 표시된다. GitHub Mirror의 새로고침 없는 갱신 및 커널 유지 여부를 사용자와 확인한 후 제거한다. DEVLOG.md 참조. 기존 안정 notebook blob 9387e17b4713c9fcc77163742c7847fc8944ed67.
+실험 종료: 사용자는 새로고침해야 변경이 적용된다고 보고했다. 임시 셀은 제거되었으며 총 50셀로 복원했다. 커널 유지 여부는 미확인. DEVLOG.md 참조. 기존 안정 notebook blob 9387e17b4713c9fcc77163742c7847fc8944ed67.
 
 
 ## 2026-12-09 · Mirror 관찰 및 GPU 준비 실패
 - 사용자 보고: banana.1 배포 후 현재 열린 molab 화면은 즉시 바뀌지 않음. 새로고침 없는 자동 반영 미관찰; 갱신 지연 가능성 및 커널 유지 여부는 미확인.
 - Drive 최신 setup_error 3개(17:27:16/24/30 KST)를 직접 읽음. v1.6 Alpha.1, GPU 확인 단계에서 `FileNotFoundError: [Errno 2] No such file or directory: 'nvidia-smi'`. 모델 로딩 전 실패. Drive 로그 저장은 성공.
 - 같은 날 15:51 KST 이전 성공 로그에는 NVIDIA RTX PRO 6000 Blackwell 및 CUDA 감지 기록이 있음. 현재 CPU 서버 또는 명령어/드라이버 경로 문제 가능성; 실제 GPU 할당 상태 미확인. GPU 환경 선택 및 nvidia-smi 재확인 권장. UI/엔진 수정은 하지 않음. 원본 로그와 개인 식별정보는 공개하지 않음.
+
+
+## 2026-12-09 · Mirror 실험 종료
+- 사용자 실환경 보고: 새로고침해야 GitHub 변경이 적용됨. 기존 Drive 로더는 실행 버튼만으로 갱신 가능했다는 사용자 평가. 커널 ID 비교 및 GPU 유지 여부는 미확인.
+- banana.1 임시 셀 제거. notebook.py를 실험 직전 Alpha.1 소스와 정확히 동일하게 복원. 인증/엔진/UI 변경 없음.
+- 후속 후보: GitHub를 코드 원본으로 유지하고, 기존 Drive 로더처럼 molab 고정 노트북에서 명시적 실행 버튼으로 신뢰된 저장소의 최신 버전을 가져오는 방식 검토. 기존 로더 구조 및 marimo embed 호환성 확인 필요. Drive 인증 재사용, 모델/작업 상태 보존은 별도 검증 과제. 현재 미구현.
