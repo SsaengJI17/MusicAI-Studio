@@ -72,7 +72,8 @@ def _():
         def prepare(self, release):
             self.assert_idle()
             sha, source = release
-            if self.current is not None and self.current[0] == sha:
+            same = self.current is not None and self.current[0] == sha
+            if same and self.embedded == sha:
                 return None
             folder = _Path("/tmp/MusicAIStudio/launcher") / sha
             folder.mkdir(parents=True, exist_ok=True)
@@ -93,7 +94,8 @@ def _():
             except BaseException:
                 _sys.modules.pop(name, None)
                 raise
-            self.previous, self.current = self.current, release
+            if not same:
+                self.previous, self.current = self.current, release
             self.embedded = None
             return child, sha
 
