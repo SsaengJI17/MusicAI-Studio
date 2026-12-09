@@ -1,3 +1,7 @@
+# 사용 중단 안내
+
+이 런처는 사용자 환경에서 삽입된 UI 상호작용 실패로 권장 실행 경로에서 제외했습니다. [DRIVE_RECOVERY.md](DRIVE_RECOVERY.md)를 참조하세요. 아래는 과거 실험 기록입니다.
+
 # GitHub Launcher 1.0 사용법
 
 기존 Mirror 대신 사용 가능한 고정 로더 노트북. 최초 설정 후 같은 탭에서 버튼으로 MusicAI Studio 코드를 갱신하는 것을 목표로 한다.
@@ -30,3 +34,11 @@
 - root notebook.py에 엔진과 독립적인 임시 버튼/클릭 카운트, marimo 버전 및 nvidia-smi 경로 표시 2셀 추가(기존 50셀 그대로). 기존 launcher에서 새로고침 없이 갱신 후 부모 버전 확인 및 자식 테스트 버튼 비교. GPU 설치 테스트는 버튼 전달 확인 이후에만 진행.
 - 별도 launcher/simple/notebook.py 추가: 사용자 기존 수동 2셀 방식에 가깝게 인증 고정, 일반 셀에서 다운로드·검증·import한 전역 studio_app을 다음 셀에서 embed. 버튼 콜백 안의 동적 import 및 state 기반 앱 교체를 제거한 대안. 업데이트는 다운로드 셀만 수동 재실행(실제 같은 SHA도 재실행 가능하므로 작업 중 금지). 런처 자체 native 테스트 버튼 포함. 기존 런처/스튜디오 엔진 유지. 이 대안도 embed 자체의 문제가 있으면 동일하게 실패할 수 있음.
 - 간소화 런처 Python py_compile 성공, 로컬 Git blob de148f9876f50569ea7f33cd004c57d68aa4de12 일치 확인. root 진단 추가분 외 변경 없음. marimo 미설치 및 GitHub DNS 연결 불가로 실제 런타임 실행/모델 테스트 미실시. 원인 확인 전 추가 엔진 수정하지 않음. 정상적인 작업이 필요하면 root notebook.py 직접 Mirror 실행(기존 재인증 문제 남음).
+
+
+## 2026-12-09 · Drive 실행 방식 복귀 결정 (최신 지침)
+- 사용자 실환경에서 embed.1 진단 버튼의 클릭 수가 증가하지 않음. 코드 다운로드/인증/화면 출력은 성공했으나 삽입 UI 이벤트 전달 실패. 정확한 내부 원인은 확정되지 않음. 사용자가 Google Drive 실행 방식으로 돌아가고 GitHub는 주기적인 코드 스냅샷과 상태/인수인계 기록으로 사용하라고 지시.
+- 실패한 launcher 경로와 실험 커밋은 이력 보존만 하고 권장 실행 경로에서 제외. main/notebook.py는 실험 직전 v1.6 Alpha.1 blob 9387e17b4713c9fcc77163742c7847fc8944ed67로 정확히 복원. 이는 UI 개발 스냅샷이며 실제 생성 성공이 확인된 버전이라는 뜻은 아님. 기존 정상 GitHub 실행 이력은 5023148f3f47adec6f31ed07ef8a94935d1112d6 (v1.5 Beta.1 nav.1).
+- 연결된 Drive에서 MusicAI 폴더/직접 자식/config 및 파일명 MusicAI/.py/버전명/휴지통 검색 수행, 과거 실행용 Python 파일을 찾지 못함. GitHub migration blob c0be0e171320cecd4a82df1bde6771ffd08ea42a 직접 확인: 이미 marimo.App 데코레이터 및 app.run()을 사용하는 독립형 노트북. 원래 Drive 실행 스크립트로 간주할 수 없음. Library 제목 검색도 결과 없음. 로컬 컨테이너는 GitHub DNS 실패 및 marimo 미설치 확인.
+- 사용자가 제공한 TradeAI 예시의 인증/exec 분리 구조를 참고하되 MusicAI 원래 코드와 로더를 확보하기 전에는 동작한다고 주장하거나 기존 notebook.py를 그대로 exec 배포하지 않는다. Drive의 기존 데이터, 코드 파일, 로그 변경/삭제 없음. 실행용 Drive 배포는 아직 미완료. DRIVE_RECOVERY.md의 원본 확인 단계 참조.
+- 앞으로 Drive 실행 코드 수정/배포를 우선하고, 주요 변경 단위마다 GitHub에 실제 소스 스냅샷과 DEVLOG/HANDOVER/TESTS 등 기록을 함께 반영한다. 별도 자동 예약 작업은 설정하지 않음. 인증정보/개인 음원/로그 공개 금지.
