@@ -66,3 +66,10 @@
 - 다음: molab에서 최초 실행, 동일 버전 재실행, 새 코드 반영과 인증 프롬프트 여부 확인. 실제 GPU 작업 중 갱신 차단/모델 유지 여부 확인 후 UI 개발 재개.
 
 - 동일 SHA는 정상 삽입 완료 상태에서만 재실행을 생략한다. 초기 삽입 실패 후에는 같은 SHA로 재시도 가능하고 직전 복구 버전은 보존된다. 이 경로도 모의 테스트 통과. 최종 launcher.py Git blob 575a420f62c0f924e9eb80ab027341bec46292e7.
+
+
+## 2026-12-09 · Alpha.1 Launcher 인증 셀 호환 수정
+- 사용자 실환경: 전용 launcher/notebook.py 경로에서 버튼 정상 표시, 실행 버튼 클릭 후 IncompleteRefsError (Missing GoogleDriveFileSystem, Provided fs). 원인은 인증 셀이 fs 외에 공개 import 이름도 정의하는 점. marimo 공식 App.embed 문서와 셀 로컬 이름 규칙 확인 (https://docs.marimo.io/api/app/ , https://docs.marimo.io/guides/understanding_errors/multiple_definitions/).
+- root notebook.py 인증 셀의 GoogleDriveFileSystem import를 _DriveFS로 변경해 셀 로컬 처리, 외부 정의는 fs만 남도록 수정. 기존 런처의 embed(defs={'fs': drive_fs}) 그대로 사용. 사용자에게 페이지 새로고침 없이 기존 런처 실행/갱신 버튼 재시도 안내. 엔진/UI/Drive 설정 및 두 런처 파일 변경 없음.
+- 사용자 제공 기존 TradeAI 로더 구조: 1번 셀에서 fs 인증, 2번 셀에서 Drive 파일 bytes 읽기 및 SHA256 표시 후 exec(compile(source,path,'exec'), {'__name__':'__main__','__file__':path,'fs':fs}). 필요시 2번만 재실행. 현재 MusicAI는 marimo App 파일이므로 직접 exec 대신 embed로 UI와 반응성 유지. 인증 분리 목표는 동일.
+- 검사: 원본 대비 인증 셀의 지정 치환 외 전체 문자열 동일, GitHub readback 확인 예정. 로컬 marimo 미설치로 실제 embed/재인증/모델 실행은 미검증. 버튼 표시는 사용자 확인, 전체 실행 성공으로 기록하지 않음.

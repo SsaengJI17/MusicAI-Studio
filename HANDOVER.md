@@ -85,3 +85,10 @@ main의 이전 Git 커밋에서 notebook.py 복구 가능. migration 당시 소�
 ## 2026-12-09 · Launcher Mirror 경로 문제
 - 사용자 화면에서 주소 및 노트북 이름은 launcher.py이나 실제 최상단 인증 셀/Manager 코드는 root notebook.py와 일치. GitHub main의 launcher.py와 notebook.py는 서로 다른 정상 blob임을 직접 확인. molab이 같은 디렉터리의 notebook.py를 선택하는지 등 정확한 내부 원인은 미확인.
 - 우회 실험으로 launcher/notebook.py에 launcher.py와 동일한 blob을 배치. 이 경로의 Mirror 동작은 미검증. 기존 root launcher.py 및 root notebook.py 유지. 대안: 개인 molab 노트북에서 검증된 launcher 파일을 notebook.py로 직접 업로드/교체. 인증정보는 코드/공개 로그에 기록하지 않음.
+
+
+## 2026-12-09 · Alpha.1 Launcher 인증 셀 호환 수정
+- 사용자 실환경: 전용 launcher/notebook.py 경로에서 버튼 정상 표시, 실행 버튼 클릭 후 IncompleteRefsError (Missing GoogleDriveFileSystem, Provided fs). 원인은 인증 셀이 fs 외에 공개 import 이름도 정의하는 점. marimo 공식 App.embed 문서와 셀 로컬 이름 규칙 확인 (https://docs.marimo.io/api/app/ , https://docs.marimo.io/guides/understanding_errors/multiple_definitions/).
+- root notebook.py 인증 셀의 GoogleDriveFileSystem import를 _DriveFS로 변경해 셀 로컬 처리, 외부 정의는 fs만 남도록 수정. 기존 런처의 embed(defs={'fs': drive_fs}) 그대로 사용. 사용자에게 페이지 새로고침 없이 기존 런처 실행/갱신 버튼 재시도 안내. 엔진/UI/Drive 설정 및 두 런처 파일 변경 없음.
+- 사용자 제공 기존 TradeAI 로더 구조: 1번 셀에서 fs 인증, 2번 셀에서 Drive 파일 bytes 읽기 및 SHA256 표시 후 exec(compile(source,path,'exec'), {'__name__':'__main__','__file__':path,'fs':fs}). 필요시 2번만 재실행. 현재 MusicAI는 marimo App 파일이므로 직접 exec 대신 embed로 UI와 반응성 유지. 인증 분리 목표는 동일.
+- 검사: 원본 대비 인증 셀의 지정 치환 외 전체 문자열 동일, GitHub readback 확인 예정. 로컬 marimo 미설치로 실제 embed/재인증/모델 실행은 미검증. 버튼 표시는 사용자 확인, 전체 실행 성공으로 기록하지 않음.

@@ -10,8 +10,9 @@ def _():
 @app.cell
 def _():
     # Google Drive is for audio and logs only. Never commit credentials.
-    from gdrive_fsspec import GoogleDriveFileSystem
-    fs = GoogleDriveFileSystem(
+    # Keep the imported class cell-local so launcher App.embed can override fs alone.
+    from gdrive_fsspec import GoogleDriveFileSystem as _DriveFS
+    fs = _DriveFS(
         auth_kwargs={"use_local_webserver": False},
         use_listings_cache=False,
         skip_instance_cache=True,
