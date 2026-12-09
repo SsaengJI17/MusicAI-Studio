@@ -1,0 +1,29 @@
+# MusicAI Studio — 개발 작업 일지
+
+이 문서는 채팅 이동에 대비해 누적한다. 새 세션은 AGENTS.md, HANDOVER.md, 이 문서, 최신 소스 및 TESTS.md를 실제 GitHub에서 조회한다. 과거 성공 기록과 새 테스트를 구분한다.
+
+## 2026-12-09 · v1.6 Alpha.1
+
+### 사용자 요구
+- 기존 편집 테스트를 한 상태로 새 채팅으로 이동. UI 개편으로 바로 진행.
+- 여러 기능을 최대한 한 번에 개발하고 실제 사용 후 오류를 사후 수정. GitHub 직접 반영.
+- 채팅 최대 길이에 대비해 작업 기록/인수인계 지속.
+
+### 변경 범위 및 결정
+- 단일 notebook.py 유지, marimo native widgets + HTML/CSS 공통 레이아웃을 선택. 독립 프런트엔드/추가 JS 의존성은 아직 도입하지 않음.
+- 전체 폭, 사이드바 4개 메뉴, 카드 스타일, 반응형 70:30 지향 생성 화면, 기본/고급/확인 단계 유지, 편집 A/B 카드 및 선택 시간 표시, 설정/표면 테마.
+- 최근 결과와 Drive 파일명 검색/목록/선택 A 불러오기. 기존 Manager 사용. Drive 음원/로그 자체는 수정하지 않음.
+- 작업 진행 및 결과 플레이어는 탐색과 별도 셀. 고정 플레이어, 직접 드래그 파형, 완전한 재생 지속, 메타데이터/태그/프리셋, 추가 음원 처리 기능은 후속.
+
+### 근거 및 확인
+- 시작 main 5023148f3f47adec6f31ed07ef8a94935d1112d6, develop fca00ec88827bc149c2f43efb5e409e06cce7788. 두 브랜치 기존 파일 동일, 이력만 분기.
+- 개발 코드 커밋 8e0e8e1c6f4cb37e14d4bbae80fe02ef534f5924 및 95ab4881d33a4f6e730cabb5acf97fdcadacbe34. 최종 notebook blob 9387e17b4713c9fcc77163742c7847fc8944ed67.
+- 확인한 검사: 명시적 셀 인자/return 이름 그래프 50개 셀, 108 이름, 254 참조. 중복/미해결/순환 없음. AUDIO_SOURCE/WORKER_SOURCE/collect_settings/collect_edit 문자열 동일. Manager 최초 변경은 로그 버전 제외 동일.
+- 공식 marimo API: https://docs.marimo.io/api/layouts/ , https://docs.marimo.io/api/html/ , https://docs.marimo.io/api/inputs/radio/ , https://docs.marimo.io/api/inputs/text/ . 최신 문서 기준이며 실제 설치 버전 검증은 아님.
+- 한계: 로컬 실행 컨테이너에서 GitHub DNS 연결 실패, marimo 미설치. Python compile/실제 marimo lint/브라우저/Drive/GPU 검증 없음. tools/check_notebook.py는 후속 검사 도구로 추가하며 현 버전 대상으로 실행하지 않음.
+- 사용자가 편집 테스트를 했다고 말했으나 세부 항목 결과/로그 미전달. 기능별 통과를 추정하지 않는다.
+
+### 다음 작업과 복구
+- 실제 molab 사용 후 오류 수정. TESTS.md의 Alpha.1 검증 항목 참조.
+- 다음 큰 작업: 파형 직접 조작, 공통 플레이어, 편집 설정 UX, 커버/리믹스와 고급 CPU 편집.
+- 이전 코드 복구: main 5023148f3f47adec6f31ed07ef8a94935d1112d6 또는 notebook blob 504ace06f660340d7349b84b935e9bce6d5b042a. 생성/저장 중 갱신 금지. main의 실제 최신 ref를 직접 조회할 것.

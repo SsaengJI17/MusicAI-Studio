@@ -3,7 +3,7 @@ AI-powered music generation and editing studio built with marimo and ACE-Step.
 
 ## 실행 (molab)
 
-현재 버전: **v1.5 Beta.1 · nav.1**. GitHub Mirror 실행, 음악 생성 및 페이지 이동 수정 적용은 사용자 확인 완료. 전체 GPU 편집 및 UI 회귀 테스트는 아직 완료되지 않았습니다.
+현재 개발 버전: **v1.6 Alpha.1**. 좌측 탐색, 반응형 생성/편집 카드, 작업 공간 테마, Drive 음원 검색/편집 불러오기 구현. 이전 버전의 GitHub Mirror 및 음악 생성 성공은 사용자 확인 완료. 신규 UI의 molab 실환경 검증은 아직 완료되지 않았습니다.
 
 1. [molab](https://molab.marimo.io/) 홈페이지의 새 노트북 메뉴에서 **Mirror from GitHub**를 선택합니다.
 2. `https://github.com/SsaengJI17/MusicAI-Studio/blob/main/notebook.py` 를 붙여넣습니다.
@@ -15,11 +15,13 @@ AI-powered music generation and editing studio built with marimo and ACE-Step.
 
 ## 구성
 
-- `notebook.py`: 독립 실행형 marimo 노트북 (41개 셀)
+- `notebook.py`: 독립 실행형 marimo 노트북 (50개 셀)
 - `main`: molab 배포용 브랜치
 - `develop`: 신규 기능 개발용 브랜치
 - `CHANGELOG.md`: 버전 기록
 - `ROADMAP.md`: 개발 계획
+- `DEVLOG.md`: 세션별 개발 기록, 한계 및 복구 기준
+- `tools/check_notebook.py`: Python 문법·내장 스크립트·명시적 셀 그래프 검사 (로컬 개발용; Mirror import 불필요)
 
 ## 저장 및 보안
 
@@ -33,4 +35,4 @@ AI-powered music generation and editing studio built with marimo and ACE-Step.
 
 ## 개발 인수인계
 
-새 개발 세션은 [AGENTS.md](AGENTS.md), [HANDOVER.md](HANDOVER.md), [ARCHITECTURE.md](ARCHITECTURE.md), [TESTS.md](TESTS.md), [KNOWN_ISSUES.md](KNOWN_ISSUES.md), [ROADMAP.md](ROADMAP.md), [CHANGELOG.md](CHANGELOG.md)와 최신 notebook.py를 읽고 시작합니다.
+새 개발 세션은 [AGENTS.md](AGENTS.md), [HANDOVER.md](HANDOVER.md), [ARCHITECTURE.md](ARCHITECTURE.md), [TESTS.md](TESTS.md), [KNOWN_ISSUES.md](KNOWN_ISSUES.md), [ROADMAP.md](ROADMAP.md), [CHANGELOG.md](CHANGELOG.md)와 [DEVLOG.md](DEVLOG.md), 최신 notebook.py를 읽고 시작합니다.
