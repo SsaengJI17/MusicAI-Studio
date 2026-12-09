@@ -31,3 +31,13 @@ HANDOVER.md → ARCHITECTURE.md → TESTS.md → KNOWN_ISSUES.md → ROADMAP.md 
 - 사용자가 편집 테스트를 이전 세션에서 수행했다고 알렸으며, 재시험을 요구하지 않고 UI 개편으로 바로 진행하도록 지시했다. 세부 결과/로그는 이 세션에 전달되지 않았으므로 기능별 통과를 새로 기록하지 않는다.
 - 큰 범위의 기능을 함께 구현하여 배포하고, 실제 사용 중 발견된 오류를 후속 수정하는 방식을 우선한다. 안전한 정적 검사와 복구 가능한 커밋은 계속 유지한다.
 - 매 작업 단위마다 DEVLOG.md에 날짜, 요청, 변경 파일, 확인한 검사, 미검증 사항, 다음 과제와 복구 기준을 누적 기록한다. 채팅 이동 시 HANDOVER.md와 DEVLOG.md부터 읽는다.
+
+
+## GitHub Launcher 1.0 (2026-12-09)
+- 별도 고정 노트북 launcher.py 추가. 기존 main/notebook.py Alpha.1 및 Drive 데이터는 변경하지 않음. 기존 Mirror도 복구/대체 진입점으로 유지.
+- molab에서 launcher.py를 처음 한 번 가져와 실행. GPU 선택 및 Drive 인증 후 '최신 코드 실행 / 갱신' 버튼 사용. 버전 확인은 GitHub main의 notebook.py blob SHA를 비교하며 새로고침/자동 실행하지 않는다. 동일 SHA는 실행 유지. 이전 버전 복구는 현재 커널에 보관한 직전 소스를 사용.
+- GitHub contents API에서 지정한 공개 파일만 조회, 크기·경로·base64·Git blob SHA·Python 구문 검사 후 명시적 클릭에서 import. SHA 검사는 전송 무결성 확인이지 코드 신뢰성/서명 검증은 아님. 저장소 관리권한 보호 필요.
+- 인증 셀은 별도이며 현재 커널 sys에 Drive 객체를 재사용한다. app.embed(defs={'fs': drive_fs})로 기존 인증 셀을 건너뛴다. 커널/서버 재시작 후 영구 인증 유지 기능은 아님.
+- 실제 코드 갱신은 Manager 초기화를 동반하므로 GPU 모델 재로딩과 입력 상태 초기화 가능. 기존 로컬 가중치 및 Drive 파일은 삭제하지 않음. 설치·생성·저장 스레드가 동작 중이면 차단. import/검증 오류는 현재 실행 변경 전 거부. embed 실패 시 이전 버전 수동 복구 필요.
+- 검사: 로컬 Python compile 성공, 실제 ReleaseLoader 클래스 추출 및 모의 HTTP/import 테스트 통과(정상/동일 SHA/새 버전/복구/작업 중 차단/해시 오류/경로 오류/문법 오류/import 실패). marimo 미설치로 실제 marimo 실행/이벤트/Drive/GPU 테스트는 미실시. 기존 Drive 로더 원본은 검색에서 발견하지 못함. marimo 공식 App.embed 문서 https://docs.marimo.io/api/app/ 참조.
+- 다음: molab에서 최초 실행, 동일 버전 재실행, 새 코드 반영과 인증 프롬프트 여부 확인. 실제 GPU 작업 중 갱신 차단/모델 유지 여부 확인 후 UI 개발 재개.
