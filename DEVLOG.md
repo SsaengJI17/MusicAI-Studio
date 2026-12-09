@@ -120,3 +120,10 @@
 - 로컬 nav.1 파일 SHA256 dabd9bdf121b97642f25fb65f3fe93c0fd8da16df427c5e2d7a8c633e502741d 및 Python compile 재확인. Google Drive 신규 파일 직접 업로드 성공, 다운로드한 수정본 SHA256 동일 확인.
 - 기존 파일 덮어쓰기 도구 제한으로 원본 MusicAI_Molab_Run.py를 MusicAI_Molab_Run_before_nav1.py로 보존하고 수정본을 MusicAI_Molab_Run.py로 이름 변경. 폴더 재조회: 실행 파일 이름 유일, 79423 bytes, 원본/기존 v15_beta1 백업 각각 79291 bytes 보존. 파일 ID는 변경되었으나 경로는 동일. 파일 ID 및 비공개 Drive URL은 공개 GitHub에 기록하지 않음.
 - 이후 실행 중인 작업 완료 후 기존 2번 셀만 재실행. 별도 셀 추가/재인증 불필요한 경로 기반 업데이트 방식 복원. 실제 molab nav.1 클릭 동작은 사용자 확인 전까지 미검증. 향후 직접 업로드를 우선하고 도구 제한 시 원본 백업 후 파일 이름 교체 및 readback을 수행.
+
+
+## 2026-12-09 · v1.6 Alpha.2 Drive UI 적용
+- 사용자 확인: nav.1 업데이트 적용 성공. 페이지 이동 자체와 모든 GPU 작업의 세부 성공까지 확인된 것은 아님. 다음 개발 진행 요청.
+- 실제 Drive nav.1(79423 bytes, SHA256 dabd9bdf121b97642f25fb65f3fe93c0fd8da16df427c5e2d7a8c633e502741d) 기반으로 Alpha.1 설계의 일부를 안전하게 이식: marimo 기본 hstack/vstack/radio 중심 왼쪽 작업 공간(생성/편집/라이브러리/설정), 생성 70:30 카드/3단계 이동, Drive 음원 목록 수동 조회·검색·A 불러오기, 모델 변경 설정 메뉴로 이동. 기존 원본 편집 입력은 유지하고 순서 안내만 추가. 전체 편집 UX, 테마 변경, 인터랙티브 파형은 미구현. 별도 런처와 인증 셀 변경 없음. 좁은 화면 및 iframe UI 실제 검증 필요.
+- Python compile, AUDIO_SOURCE/WORKER_SOURCE compile 및 원본 문자열 일치, Manager AST 로그 버전 외 일치, collect_settings/collect_edit/normalize_number AST 일치, 명시적 셀 의존 관계(49셀/104 반환 이름) 검사 통과. 모의 UI 테스트: 이전/다음 경계, 목록 필터/대소문자 검색/편집 A 중복 실행 차단 통과. 실제 marimo 및 GPU/Drive 상호작용은 미검증(로컬 marimo 미설치, raw GitHub DNS 실패). 공식 marimo layouts/tabs 문서 참고.
+- Drive 신규 업로드 및 기존 nav.1 파일을 MusicAI_v15_beta1_nav1.py로 이름 변경해 백업, 수정본을 MusicAI_Molab_Run.py로 교체. 최종 목록에서 실행 파일 유일 및 85134 bytes 확인. 실제 Drive raw bytes를 Git blob으로 생성하여 로컬 git hash-object dff8f61351f6e5b7697e49bb88034311c5d0fc7c와 정확히 일치 검증. SHA256 37197859fa73d4432b09263a279223f48ee9b954e162a5bd884dd3873824e008. 파일 ID 변경; 경로 유지. GitHub drive/MusicAI_v16_alpha2.py가 현재 배포 스냅샷, root notebook.py는 과거 독립형 Alpha.1 참고용. 작업 완료 후 기존 2번 셀만 재실행. 이전 버전 백업으로 롤백 가능. 사용자 실환경 확인 후 다음 편집 UX 개발 진행.

@@ -55,3 +55,10 @@
 - 사용자 확인: 인증 셀 호환 수정 후 Launcher에서 스튜디오 초기 화면 불러오기 성공, 모델 준비 및 시작 버튼 동작하지 않는다고 보고. Drive 최신 로그 검색 결과 이전 17:27 오류 이후 새 로그 없음. 기존 로그는 준비 종료/refresh 이후에 저장되어 버튼 이벤트 미전달인지 준비 중인지 단정 불가.
 - 모델 시작 버튼 on_click에서 직접 begin_prepare 및 set_stage 수행. 기존 별도 셀의 시작 이벤트 처리 제거(중복 방지), 모델 변경 로직 유지. 요청 접수 시 setup_start 로그 및 callback 예외 시 setup_request_error 로그 추가. 초기 선택 UI는 native mo.vstack 사용하고 클릭 횟수 표시. UI 버전 표기 start.1.
 - 공식 marimo App.embed 및 interactivity 문서 확인. 실제 molab의 이벤트 전달/상태 갱신은 아직 미검증. 기존 엔진 스크립트 변경 없음, 명시적 셀 인자/반환 그래프에서 중복/누락/순환 없음. Python compile 및 실제 marimo 테스트 미실시. 루트 notebook.py만 기능 수정, 두 launcher 파일 그대로. 업데이트 버튼으로 새 버전 적용 후 선택 모델 준비 및 시작 재시도; 로그/클릭 카운트/준비 상태를 확인. 실패 시 embed 이벤트 전달 자체를 별도로 진단.
+
+
+## 2026-12-09 · v1.6 Alpha.2 Drive UI 적용
+- 사용자 확인: nav.1 업데이트 적용 성공. 페이지 이동 자체와 모든 GPU 작업의 세부 성공까지 확인된 것은 아님. 다음 개발 진행 요청.
+- 실제 Drive nav.1(79423 bytes, SHA256 dabd9bdf121b97642f25fb65f3fe93c0fd8da16df427c5e2d7a8c633e502741d) 기반으로 Alpha.1 설계의 일부를 안전하게 이식: marimo 기본 hstack/vstack/radio 중심 왼쪽 작업 공간(생성/편집/라이브러리/설정), 생성 70:30 카드/3단계 이동, Drive 음원 목록 수동 조회·검색·A 불러오기, 모델 변경 설정 메뉴로 이동. 기존 원본 편집 입력은 유지하고 순서 안내만 추가. 전체 편집 UX, 테마 변경, 인터랙티브 파형은 미구현. 별도 런처와 인증 셀 변경 없음. 좁은 화면 및 iframe UI 실제 검증 필요.
+- Python compile, AUDIO_SOURCE/WORKER_SOURCE compile 및 원본 문자열 일치, Manager AST 로그 버전 외 일치, collect_settings/collect_edit/normalize_number AST 일치, 명시적 셀 의존 관계(49셀/104 반환 이름) 검사 통과. 모의 UI 테스트: 이전/다음 경계, 목록 필터/대소문자 검색/편집 A 중복 실행 차단 통과. 실제 marimo 및 GPU/Drive 상호작용은 미검증(로컬 marimo 미설치, raw GitHub DNS 실패). 공식 marimo layouts/tabs 문서 참고.
+- Drive 신규 업로드 및 기존 nav.1 파일을 MusicAI_v15_beta1_nav1.py로 이름 변경해 백업, 수정본을 MusicAI_Molab_Run.py로 교체. 최종 목록에서 실행 파일 유일 및 85134 bytes 확인. 실제 Drive raw bytes를 Git blob으로 생성하여 로컬 git hash-object dff8f61351f6e5b7697e49bb88034311c5d0fc7c와 정확히 일치 검증. SHA256 37197859fa73d4432b09263a279223f48ee9b954e162a5bd884dd3873824e008. 파일 ID 변경; 경로 유지. GitHub drive/MusicAI_v16_alpha2.py가 현재 배포 스냅샷, root notebook.py는 과거 독립형 Alpha.1 참고용. 작업 완료 후 기존 2번 셀만 재실행. 이전 버전 백업으로 롤백 가능. 사용자 실환경 확인 후 다음 편집 UX 개발 진행.
