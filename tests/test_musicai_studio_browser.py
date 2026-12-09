@@ -1,0 +1,61 @@
+"""Browser + actual Python UI adapter + CPU audio integration. No actual GPU, Drive or marimo.
+Usage: python test_musicai_studio_browser.py MusicAI_v16_beta2.py MusicAI_v16_beta1.py
+Place test_musicai_cpu_beta2.py next to this file.
+"""
+import ast,sys,shutil,types,time,base64,json,copy
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+import test_musicai_cpu_beta2 as rt
+
+# Use existing synthetic WAV/FS/Manager fixture. Execute the actual bridge cell from deployment source.
+fixture=rt.Tests();fixture.setUp();m=fixture.m;fs=fixture.fs;m.ready_for=lambda model: model==rt.MODEL;m.proc=types.SimpleNamespace(pid=1234,poll=lambda:None)
+collect=rt.cell('collect_edit')()[0];values,length=rt.cell('edit_values')();bridge=rt.cell('studio_bridge')(m,fs,rt.REG,collect,values,length)[0]
+source='MusicAI/outputs/테스트 <b>음원.wav';(fs.root/source).write_bytes(fixture.orig)
+r=fixture.record();m.remember_result(r)
+# The actual manager handles CPU edits. AI calls are recorded but not run.
+actual_begin=m.begin_generation;ai_requests=[]
+def begin(fs_arg,s):
+    if s.get('cpu_edit'): return actual_begin(fs_arg,s)
+    ai_requests.append(s);return True
+m.begin_generation=begin
+js=next(ast.literal_eval(x.value) for x in ast.walk(rt.T) if isinstance(x,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='_esm' for t in x.targets) and isinstance(x.value,ast.Constant) and 'musicai-studio-v2' in x.value.value).replace('export default {render};','window.renderStudio=render;')
+errors=[];requests=[]
+def handle(req):
+    requests.append(req['action']);return bridge.handle(req)
+try:
+ with sync_playwright() as pw:
+  browser=pw.chromium.launch(executable_path=shutil.which('chromium') or shutil.which('google-chrome'),headless=True,args=['--no-sandbox','--autoplay-policy=no-user-gesture-required'])
+  page=browser.new_page(viewport={'width':1320,'height':900},accept_downloads=True);page.on('pageerror',lambda exc:errors.append(str(exc)))
+  page.expose_function('pyHandle',handle);page.set_content('<div id="app" style="width:100%;max-width:1280px;margin:auto"></div>');page.add_script_tag(content=js)
+  page.evaluate('''initial=>{const data={initial,request:{seq:0},response:{}};const events={};window.data=data;window.cleanup=renderStudio({model:{get:k=>data[k],set:(k,v)=>data[k]=v,on:(k,fn)=>events[k]=fn,off:k=>delete events[k],save_changes:async()=>{data.response=await pyHandle(data.request);events['change:response']?.()}},el:document.querySelector('#app')})}''',bridge.state())
+  def wait(action,ok=True):
+   page.wait_for_function('''([a,ok])=>window.data.request.action===a&&window.data.response.seq===window.data.request.seq&&window.data.response.ok===ok''',arg=[action,ok],timeout=15000)
+  def nav(s):page.get_by_role('navigation').get_by_role('button',name=s,exact=True).click()
+  def act(s):page.locator(f'[data-act="{s}"]').first.click();wait(s)
+  assert page.get_by_role('heading',name='Create your sound.').is_visible()
+  page.locator('[data-key=prompt]').fill('검사 BGM');page.locator('[data-key=count]').select_option('4');page.locator('[data-key=repeats]').select_option('2');assert page.locator('[data-total]').inner_text()=='8'
+  nav('설정');page.locator('[data-key=theme]').select_option('밝은 카드');assert page.locator('.musicai-studio-v2').get_attribute('data-theme')=='light';act('preferences');assert m.preferences['theme']=='밝은 카드'
+  nav('음악 생성');assert page.locator('[data-key=prompt]').input_value()=='검사 BGM';act('generate');assert ai_requests[-1]['count']==4 and ai_requests[-1]['repeats']==2 and ai_requests[-1]['guidance_scale']==1.0
+  page.locator('details').last.locator('summary').click();page.locator('[data-key=preset_name]').fill('검사 프리셋');act('preset_save');page.locator('details').last.locator('summary').click();act('preset_load');assert page.locator('[data-key=prompt]').input_value()=='검사 BGM'
+  nav('라이브러리');act('scan');assert page.get_by_text('테스트 <b>음원.wav',exact=True).is_visible();assert page.locator('.trackname b').count()==0
+  act('preview');page.wait_for_function('document.querySelector("audio").readyState>=1');page.locator('[data-play]').click();page.wait_for_function('document.querySelector("audio").currentTime>0.1');nav('음악 편집');assert page.evaluate('!document.querySelector("audio").paused');nav('라이브러리');act('source');nav('음악 편집');page.wait_for_function('document.querySelector("audio").readyState>=1')
+  page.locator('[data-key=op]').select_option('trim');box=page.locator('svg.wave').bounding_box();x,y,w=box['x'],box['y'],box['width'];page.mouse.move(x+.25*w,y+25);page.mouse.down();page.mouse.move(x+.5*w,y+25,steps=8);page.mouse.up();a=float(page.locator('[data-key=start]').input_value());b=float(page.locator('[data-key=end]').input_value());assert abs(a-3)<.1 and abs(b-6)<.1,(a,b)
+  page.locator('[data-key=start]').fill('2');page.locator('[data-key=start]').press('Tab');page.locator('[data-key=end]').fill('4');page.locator('[data-key=end]').press('Tab');page.locator('[data-clip]').click();page.wait_for_function('document.querySelector("audio").currentTime>2.05');page.wait_for_function('document.querySelector("audio").paused && document.querySelector("audio").currentTime>=4',timeout=5000)
+  act('edit');m.gen_thread.join(10);assert m.gen_result['ok'],m.gen_result;assert rt.sf.info(m.gen_result['tracks'][0]['path']).duration==2
+  page.locator('[data-status]').click();wait('status');nav('결과 보관함');assert page.locator('.track').count()>=2
+  page.locator('[data-act=choose]').first.click();page.locator('[data-key=save_name]').fill('브라우저 편집 결과');act('save');assert fs.exists('MusicAI/outputs/브라우저 편집 결과.wav')
+  with page.expect_download(timeout=15000) as download:
+   page.locator('[data-act=download]').click();wait('download')
+  assert download.value.path().read_bytes()==Path(m.gen_result['tracks'][0]['path']).read_bytes()
+  nav('음악 편집');page.locator('[data-upload="1"]').set_input_files(str(fixture.src));wait('upload');assert bridge.sources[1]['name']==fixture.src.name
+  nav('라이브러리');page.locator('[data-act=choose]').first.click();page.locator('[data-key=favorite]').check();page.locator('[data-key=tags]').fill('BGM, jazz');act('catalog');assert m.load_catalog(fs)[source]['favorite']
+  nav('음악 생성');page.set_viewport_size({'width':390,'height':844});page.wait_for_timeout(150);assert page.evaluate('document.querySelector(".musicai-studio-v2").scrollWidth<=document.querySelector(".musicai-studio-v2").clientWidth+2'),page.evaluate('[document.querySelector(".musicai-studio-v2").scrollWidth,document.querySelector(".musicai-studio-v2").clientWidth]')
+  # Backend invalid inputs, duplicate sequence and busy protection.
+  last=bridge.last_seq;before=len(ai_requests);assert bridge.handle({'seq':last,'action':'generate','payload':{}})==bridge.reply;assert len(ai_requests)==before
+  bad=bridge.handle({'seq':last+1,'action':'preview','payload':{'kind':'library','path':'../../secret.wav'}});assert not bad['ok']
+  m.setup_thread=types.SimpleNamespace(is_alive=lambda:True);bad=bridge.handle({'seq':last+2,'action':'generate','payload':{}});assert not bad['ok'];m.setup_thread=None
+  assert fixture.src.read_bytes()==fixture.orig;assert not errors,errors
+  page.evaluate('cleanup()');assert page.locator('.musicai-studio-v2').count()==0;browser.close()
+ print('PASS Chromium + actual Python adapter: navigation, drafts, theme, generation payload (mock AI), preset, library escaping, audio persistence, drag/clip, actual CPU trim, named save, original download, upload, tags, mobile layout, duplicate/busy/path guards, cleanup')
+finally:
+ m.proc=None;fixture.doCleanups()
