@@ -95,3 +95,9 @@
 - 연결된 Drive에서 MusicAI 폴더/직접 자식/config 및 파일명 MusicAI/.py/버전명/휴지통 검색 수행, 과거 실행용 Python 파일을 찾지 못함. GitHub migration blob c0be0e171320cecd4a82df1bde6771ffd08ea42a 직접 확인: 이미 marimo.App 데코레이터 및 app.run()을 사용하는 독립형 노트북. 원래 Drive 실행 스크립트로 간주할 수 없음. Library 제목 검색도 결과 없음. 로컬 컨테이너는 GitHub DNS 실패 및 marimo 미설치 확인.
 - 사용자가 제공한 TradeAI 예시의 인증/exec 분리 구조를 참고하되 MusicAI 원래 코드와 로더를 확보하기 전에는 동작한다고 주장하거나 기존 notebook.py를 그대로 exec 배포하지 않는다. Drive의 기존 데이터, 코드 파일, 로그 변경/삭제 없음. 실행용 Drive 배포는 아직 미완료. DRIVE_RECOVERY.md의 원본 확인 단계 참조.
 - 앞으로 Drive 실행 코드 수정/배포를 우선하고, 주요 변경 단위마다 GitHub에 실제 소스 스냅샷과 DEVLOG/HANDOVER/TESTS 등 기록을 함께 반영한다. 별도 자동 예약 작업은 설정하지 않음. 인증정보/개인 음원/로그 공개 금지.
+
+
+## 2026-12-09 · 원본 Drive 복구 및 Alpha.1 후보
+- 원래 Drive 실행 파일 MusicAI/MusicAI_Molab_Run.py 및 v15_beta1 백업 확인: 동일 79291 bytes, SHA256 7e5573c90a6899c4f73cc2884c2ba3dd56640f3f52d5d633e794d11e013450e0. 로컬에서 두 파일 및 deployment_v02 Python compile 성공. 원본 파일은 수정하지 않음.
+- 사용자의 기존 개인 molab MusicAI v2/v1 노트북이 목록에 남아 있음을 확인. 개별 노트북 내부 로더 코드는 아직 조회하지 못함. v2 기존 로더로 v1.5 실행을 먼저 복구하고, 다음에 후보 파일을 선택하여 비교. 개인 노트북 주소는 공개 repo에 기록하지 않음.
+- drive/MusicAI_v16_alpha1.py 추가: Alpha.1 notebook.py에서 인증 셀만 원래 Drive 방식 fs=None으로 치환. 나머지 소스 정확히 동일. 명시적 셀 반환/인자 그래프 검사 50셀, 108개 반환 이름, 중복/누락/순환 없음. 후보는 GitHub 스냅샷이며 현재 Drive 실행 파일을 변경하지 않았음. 현재 연결 도구에는 생성한 임의 소스 바이트를 Drive에 직접 업로드할 수 있는 확인된 파일 참조가 없어 별도 배포 필요. 원본 로더로 v1.5 동작 확인 전 기존 실행 파일 교체 금지. 실제 molab 검증 및 후보 Python compile 미실시. GitHub raw 네트워크 DNS 실패와 marimo 미설치 로컬 확인.
