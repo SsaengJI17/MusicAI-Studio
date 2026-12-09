@@ -1,0 +1,1706 @@
+import marimo
+
+app = marimo.App(width="full")
+
+@app.cell
+def _():
+    import marimo as mo
+    return (mo,)
+
+@app.cell
+def _():
+    fs = None
+    return (fs,)
+
+@app.cell
+def _(mo, fs):
+    import os, sys, json, time, uuid, subprocess, shutil, signal, atexit, statistics, threading, contextlib, traceback, datetime
+    from concurrent.futures import ThreadPoolExecutor
+    from pathlib import Path
+    
+    registry = {
+        "acestep-v15-xl-turbo": {"name": "ACE-Step 1.5 XL Turbo", "steps": 8, "max_steps": 20, "available": True, "description": "고속 BGM 및 음악 생성"},
+        "acestep-v15-xl-sft": {"name": "ACE-Step 1.5 XL SFT", "steps": 50, "max_steps": 100, "available": True, "description": "세부 설정 및 품질 우선 생성"},
+        "acestep-v15-xl-base": {"name": "ACE-Step 1.5 XL Base", "available": False, "description": "고급 편집 후보"},
+        "stable-audio-3-medium": {"name": "Stable Audio 3 Medium", "available": False, "description": "BGM 및 효과음 후보"},
+        "stable-audio-3-sfx": {"name": "Stable Audio 3 Small SFX", "available": False, "description": "효과음 후보"},
+        "yue2": {"name": "YuE2-3B", "available": False, "description": "보컬 및 커버 후보"},
+        "minimax": {"name": "MiniMax Music 3", "available": False, "description": "음악 생성 후보"},
+        "heartmula": {"name": "HeartMuLa 3B", "available": False, "description": "가사 및 보컬 후보"},
+    }
+    class Manager:
+        def __init__(self):
+            self.root = Path('/tmp/MusicAIStudio')
+            self.repo = self.root / 'ACE-Step-1.5'
+            self.lm = 'acestep-5Hz-lm-4B'
+            self.proc = None
+            self.worker_ready = False
+            self.reused_worker = False
+            self.model = None
+            self.log = None
+            self.history = {}
+            self.active_model = None
+            self.selection_error = None
+            self.setup_thread = None
+            self.setup_phase = "대기"
+            self.setup_started = None
+            self.setup_result = None
+            self.last_selection = None
+            self.last_generation = None
+            self.last_switch = None
+            self.view = None
+            self.gen_thread = None
+            self.gen_status = ('대기', 0, '측정 전')
+            self.gen_started = None
+            self.gen_result = None
+            self.result_archive = {}
+            self.archive_warning = ""
+            self.restore_results()
+            self.preferences = dict(accent='기본', density='표준', duration='120', count='2', format='wav', auto_save=True)
+            self.preferences_warning = ''
+            self.batch_index = 1
+            self.batch_total = 1
+            self.last_edit_load = None
+            self.last_edit_run = None
+            self.upload_status = (0, 0, 0, 0)  # saved, failed, queued, requested
+            self.last_exit = None
+            self.log_status = "로그 저장 대기"
+            self.env = dict(os.environ)
+            self.env.pop('VIRTUAL_ENV', None)
+            self.env.pop('PYTHONPATH', None)
+            self.env.pop('UV_PROJECT_ENVIRONMENT', None)
+            self.env['UV_PYTHON_PREFERENCE'] = 'only-managed'
+            self.env['PYTHONUNBUFFERED'] = '1'
+        def restore_results(self):
+            # Local session manifests: no audio copying and no automatic deletion.
+            folder = self.root / 'result_history'
+            for manifest in sorted(folder.glob('*.json')):
+                try:
+                    record = json.loads(manifest.read_text(encoding='utf-8'))
+                    if record.get('archive_id') != manifest.stem or len(manifest.stem)!=32 or any(c not in '0123456789abcdef' for c in manifest.stem) or not isinstance(record.get('tracks'), list) or not record['tracks'] or any(k not in record for k in ('ok','generation_seconds','save_seconds','wall_seconds','saved','failed','debug','error')):
+                        raise ValueError('잘못된 결과 기록')
+                    for track in record['tracks']:
+                        if not isinstance(track,dict) or not isinstance(track.get('path'),str) or not isinstance(track.get('storage'),str): raise ValueError('잘못된 음원 기록')
+                        path = Path(track['path']).resolve()
+                        if not path.is_relative_to(self.root.resolve()):
+                            raise ValueError('결과 경로가 임시 저장소 밖입니다.')
+                    self.result_archive[manifest.stem] = record
+                except Exception:
+                    self.archive_warning = '일부 로컬 결과 기록을 읽지 못했습니다. 기존 파일은 유지됩니다.'
+        def remember_result(self, record):
+            if not record or not record.get('tracks'): return
+            key = record.get('archive_id') or uuid.uuid4().hex
+            if not isinstance(key,str) or len(key)!=32 or any(c not in '0123456789abcdef' for c in key): key=uuid.uuid4().hex
+            record['archive_id'] = key
+            record.setdefault('archived_at', datetime.datetime.now(datetime.timezone.utc).isoformat())
+            self.result_archive[key] = record
+            try:
+                folder = self.root / 'result_history'
+                folder.mkdir(parents=True, exist_ok=True)
+                dest = folder / (key + '.json')
+                temp = folder / (key + '.tmp')
+                temp.write_text(json.dumps(record, ensure_ascii=False, default=str), encoding='utf-8')
+                temp.replace(dest)
+            except Exception as exc:
+                self.archive_warning = '결과 기록 저장 실패 (현재 메모리 및 음원 유지): ' + str(exc)
+        def available_results(self):
+            return sorted(self.result_archive.values(), key=lambda r: (r.get('archived_at',''),r['archive_id']), reverse=True)
+        def read_json_file(self, fs, path, limit=2_000_000):
+            if fs is None: raise RuntimeError('Google Drive 연결 없음')
+            if hasattr(fs,'invalidate_cache'): fs.invalidate_cache(path.rsplit('/',1)[0])
+            if not fs.exists(path): return None
+            with fs.open(path,'rb') as stream: raw=stream.read(limit+1)
+            if len(raw)>limit: raise ValueError('설정 파일이 너무 큽니다.')
+            data=json.loads(raw.decode('utf-8'))
+            if not isinstance(data,dict): raise ValueError('잘못된 JSON 설정 파일입니다.')
+            return data
+        def write_config(self, fs, filename, data):
+            if self.gen_thread is not None and self.gen_thread.is_alive(): raise RuntimeError('작업 완료 후 저장하세요.')
+            if self.setup_thread is not None and self.setup_thread.is_alive(): raise RuntimeError('모델 준비 완료 후 저장하세요.')
+            if fs is None: raise RuntimeError('Google Drive 연결 없음')
+            folder='MusicAI/config'
+            if not fs.exists(folder): fs.makedirs(folder,exist_ok=True)
+            raw=json.dumps(data,ensure_ascii=False).encode('utf-8')
+            if len(raw)>2_000_000: raise ValueError('설정 파일이 너무 큽니다.')
+            with fs.open(folder+'/'+filename,'wb') as stream: stream.write(raw)
+            if self.read_json_file(fs,folder+'/'+filename)!=data: raise RuntimeError('설정 저장 후 확인 실패')
+        def validate_preferences(self, data):
+            choices={'accent':('기본','블루','민트','보라'),'density':('표준','간결'),'duration':('30','60','120','180'),'count':('1','2','4'),'format':('wav','flac','mp3')}
+            if any(data.get(k) not in v for k,v in choices.items()) or type(data.get('auto_save')) is not bool: raise ValueError('지원하지 않는 사용자 설정입니다.')
+            return {k:data[k] for k in (*choices,'auto_save')}
+        def load_preferences(self, fs):
+            try:
+                data=self.read_json_file(fs,'MusicAI/config/studio_preferences_v1.json')
+                if data is not None: self.preferences=self.validate_preferences(data)
+            except Exception as exc: self.preferences_warning='사용자 설정 읽기 실패 · 기본값 사용: '+str(exc)
+        def save_preferences(self, fs, data):
+            data=self.validate_preferences(data)
+            self.write_config(fs,'studio_preferences_v1.json',data)
+            self.preferences=data
+            self.preferences_warning=''
+        def valid_library_path(self, path):
+            from pathlib import PurePosixPath
+            if not isinstance(path,str): return False
+            p=PurePosixPath(path)
+            return str(p)==path and len(p.parts)==3 and p.parts[:2]==('MusicAI','outputs') and p.suffix.lower() in ('.wav','.flac','.mp3','.ogg','.m4a','.aac') and '\\' not in path
+        def load_catalog(self, fs):
+            data=self.read_json_file(fs,'MusicAI/config/library_catalog_v1.json')
+            if data is None: return {}
+            if data.get('version')!=1 or not isinstance(data.get('entries'),dict): raise ValueError('라이브러리 분류 파일 형식 오류')
+            for path,entry in data['entries'].items():
+                if not self.valid_library_path(path) or not isinstance(entry,dict) or type(entry.get('favorite')) is not bool or not isinstance(entry.get('tags'),str) or not isinstance(entry.get('note'),str): raise ValueError('라이브러리 분류 항목 오류')
+            return data['entries']
+        def save_catalog_entry(self, fs, path, values):
+            if self.gen_thread is not None and self.gen_thread.is_alive(): raise RuntimeError('작업 완료 후 저장하세요.')
+            if fs is None: raise RuntimeError('Google Drive 연결 없음')
+            if not self.valid_library_path(path) or not fs.exists(path): raise ValueError('라이브러리 음원 경로를 확인하세요.')
+            tags=', '.join(dict.fromkeys(t.strip() for t in values['tags'].split(',') if t.strip()))
+            note=values['note'].strip()
+            if len(tags)>250 or len(note)>1000: raise ValueError('태그는 250자, 메모는 1000자 이하입니다.')
+            entries=self.load_catalog(fs)
+            entries[path]=dict(favorite=bool(values['favorite']),tags=tags,note=note)
+            self.write_config(fs,'library_catalog_v1.json',dict(version=1,entries=entries))
+            return entries[path]
+        def tail(self, path=None):
+            path = path or self.log
+            if path is None or not path.exists():
+                return ''
+            with path.open('rb') as f:
+                f.seek(max(0, path.stat().st_size - 8000))
+                return f.read().decode('utf-8', 'replace')
+        def save_debug(self, fs, event, detail="", include_history=False):
+            stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+            name = f'{stamp}_{event}_{uuid.uuid4().hex[:6]}.log'
+            local = self.root / 'debug' / name
+            remote = 'MusicAI/logs/' + name
+            try:
+                local.parent.mkdir(parents=True, exist_ok=True)
+                code = self.proc.poll() if self.proc is not None else self.last_exit
+                parts = [f'MusicAI v1.6 alpha.7 | {stamp} | {event}',
+                         f'model={self.model} | active_model={self.active_model} | exit_code={code}',
+                         f'setup_phase={self.setup_phase}', str(detail)]
+                paths = [self.root / 'setup.log', self.log]
+                if include_history:
+                    paths += sorted(self.root.glob('worker_*.log'), key=lambda p:p.stat().st_mtime)[-3:]
+                for path in dict.fromkeys(p for p in paths if p is not None):
+                    if path.is_file():
+                        with path.open('rb') as f:
+                            size = path.stat().st_size
+                            f.seek(max(0, size-2_000_000))
+                            parts += [f'--- {path.name} ({size} bytes; last 2 MB max) ---', f.read().decode('utf-8','replace')]
+                local.write_text('\n\n'.join(parts), encoding='utf-8')
+                if fs is None: raise RuntimeError('Google Drive 연결 없음')
+                if not fs.exists('MusicAI/logs'):
+                    fs.makedirs('MusicAI/logs', exist_ok=True)
+                with local.open('rb') as src, fs.open(remote, 'wb') as dst:
+                    shutil.copyfileobj(src, dst, 1024*1024)
+                self.log_status = '디버그 로그 저장: ' + remote
+            except Exception as exc:
+                self.log_status = f'로그 Drive 저장 실패: {exc} | 로컬: {local}'
+            return self.log_status
+        def command(self, args, title, cwd=None):
+            self.root.mkdir(parents=True, exist_ok=True)
+            log = self.root / 'setup.log'
+            self.setup_phase = title
+            with log.open('a', encoding='utf-8') as stream:
+                stream.write('\n' + repr(args) + '\n'); stream.flush()
+                subprocess.run(args, cwd=cwd, env=self.env, stdout=stream, stderr=subprocess.STDOUT, check=True)
+        def ready_for(self, model):
+            return bool(self.worker_ready and self.model == model and self.proc is not None and self.proc.poll() is None and self.proc.stdin is not None and not self.proc.stdin.closed)
+        def cache_inventory(self, name):
+            folder = self.repo / 'checkpoints' / name
+            if not folder.is_dir(): return {}
+            files = {}
+            for p in folder.rglob('*'):
+                rel = p.relative_to(folder)
+                if '.cache' in rel.parts or not p.is_file(): continue
+                files[rel.as_posix()] = p.stat().st_size
+            return files
+        def cache_marker(self, name):
+            return self.root / 'checkpoint_manifests_v1' / (name + '.json')
+        def cache_valid(self, name):
+            try:
+                expected = json.loads(self.cache_marker(name).read_text(encoding='utf-8'))
+                actual = self.cache_inventory(name)
+                return bool(expected and isinstance(expected,dict) and all(actual.get(p)==n and n>0 for p,n in expected.items()))
+            except Exception: return False
+        def mark_cache(self, name):
+            # A completed download or a proven loaded worker is required before calling this.
+            try:
+                files = self.cache_inventory(name)
+                if not files or not any(n>0 for n in files.values()): return
+                # Empty auxiliary files are legitimate; they are not completeness evidence.
+                files = {p:n for p,n in files.items() if n>0}
+                marker = self.cache_marker(name)
+                marker.parent.mkdir(parents=True,exist_ok=True)
+                tmp = marker.with_suffix('.tmp')
+                tmp.write_text(json.dumps(files,sort_keys=True),encoding='utf-8')
+                tmp.replace(marker)
+            except Exception as exc:
+                self.cache_warning = '모델 캐시 기록 실패: '+str(exc)
+        def adopt_worker(self, old):
+            proc = getattr(old,'proc',None)
+            if proc is None or proc.poll() is not None: return False
+            model = getattr(old,'model',None)
+            ready = getattr(old,'worker_ready',False) or getattr(old,'active_model',None)==model or getattr(old,'setup_result',None)==(True,model)
+            path = getattr(old,'worker_path',None)
+            if not (model in registry and registry[model]['available'] and ready and getattr(old,'lm',None)==self.lm and proc.stdin is not None and not proc.stdin.closed and path is not None and Path(path).read_text(encoding='utf-8')==WORKER_SOURCE):
+                raise RuntimeError('실행 중인 모델의 호환성을 확인할 수 없습니다. 기존 GPU 프로세스는 유지했습니다. 엔진 변경 시에는 명시적으로 세션을 재시작하세요.')
+            self.model = model
+            self.active_model = model
+            self.worker_path = Path(path)
+            self.log = old.log
+            self.history = dict(getattr(old,'history',{}))
+            self.gen_result = getattr(old,'gen_result',None)
+            self.proc = proc
+            self.worker_ready = True
+            self.reused_worker = True
+            self.setup_phase = '기존 GPU 모델 재사용 · 다운로드 및 로딩 생략'
+            for name in ('vae','Qwen3-Embedding-0.6B',self.lm,model):
+                if not self.cache_marker(name).exists(): self.mark_cache(name)
+            # Transfer ownership, rather than leave two cleanup callbacks owning one PID.
+            old.proc = None
+            return True
+        def release(self):
+            self.worker_ready = False
+            self.reused_worker = False
+            p = self.proc
+            self.proc = None
+            if p is not None:
+                if p.poll() is None:
+                    try: os.killpg(p.pid, signal.SIGTERM)
+                    except ProcessLookupError: pass
+                    try: p.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        try: os.killpg(p.pid, signal.SIGKILL)
+                        except ProcessLookupError: pass
+                        p.wait()
+                self.last_exit = p.poll()
+                if p.stdin is not None:
+                    try: p.stdin.close()
+                    except OSError: pass
+        def prepare(self, model, remove_weights=False):
+            if model not in registry or not registry[model]['available']:
+                raise ValueError('아직 지원하지 않는 모델')
+            if self.ready_for(model):
+                self.reused_worker = True
+                self.setup_phase = '기존 GPU 모델 재사용 · 다운로드 및 로딩 생략'
+                return
+            previous = self.model
+            self.release()
+            self.root.mkdir(parents=True, exist_ok=True)
+            uv = shutil.which('uv')
+            if not uv:
+                self.command([sys.executable, '-m', 'pip', 'install', 'uv'], 'uv 설치 중')
+                uv = shutil.which('uv')
+            if not uv: raise RuntimeError('uv 실행 파일을 찾을 수 없습니다.')
+            self.command(['nvidia-smi'], 'GPU 확인 중')
+            if not (self.repo / 'pyproject.toml').exists():
+                self.command(['git', 'clone', 'https://github.com/ace-step/ACE-Step-1.5.git', str(self.repo)], 'ACE-Step 코드 설치 중')
+            python = self.repo / '.venv/bin/python'
+            if not (self.repo / '.musicai_env_ready').exists() or not python.exists():
+                self.command([uv, 'python', 'install', '3.12'], 'Python 3.12 준비 중')
+                self.command([uv, 'sync', '--python', '3.12'], 'ACE-Step 라이브러리 설치 중', self.repo)
+                (self.repo / '.musicai_env_ready').touch()
+            checkpoints = self.repo / 'checkpoints'
+            checkpoints.mkdir(exist_ok=True)
+            # Only download missing components; reuse successful local inventories.
+            script = """from huggingface_hub import snapshot_download
+import sys
+from pathlib import Path
+root=Path(sys.argv[1]); name=sys.argv[2]
+if name in ('vae','Qwen3-Embedding-0.6B'):
+    snapshot_download(repo_id='ACE-Step/Ace-Step1.5', local_dir=str(root), allow_patterns=[name+'/*'])
+else:
+    snapshot_download(repo_id='ACE-Step/'+name, local_dir=str(root/name))
+"""
+            for name in ('vae','Qwen3-Embedding-0.6B',self.lm,model):
+                if not self.cache_valid(name):
+                    self.command([str(python), '-c', script, str(checkpoints), name], '필요 모델 파일 다운로드 · '+name, self.repo)
+                    self.mark_cache(name)
+                else:
+                    with (self.root/'setup.log').open('a',encoding='utf-8') as stream:
+                        stream.write('로컬 모델 캐시 재사용: '+name+'\n')
+            self.model = model
+            self.worker_path = self.repo / 'musicai_studio_worker.py'
+            self.worker_path.write_text(WORKER_SOURCE, encoding='utf-8')
+            self.log = self.root / ('worker_' + uuid.uuid4().hex[:8] + '.log')
+            # Disallow implicit Hugging Face downloads during generation.
+            env = dict(self.env, HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1')
+            with self.log.open('w', encoding='utf-8') as log:
+                self.proc = subprocess.Popen([str(python), '-u', str(self.worker_path), str(os.getpid())], cwd=self.repo, env=env, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT, text=True, encoding='utf-8', start_new_session=True)
+            self.last_exit = None
+            self.setup_phase = 'GPU 모델 로딩 시작'
+            try:
+                self.job({'task':'load'}, loading=True)
+                if self.proc is None or self.proc.poll() is not None:
+                    raise RuntimeError(f'모델 로딩 직후 종료: {self.proc.poll() if self.proc else self.last_exit}')
+            except Exception:
+                # A broken local checkpoint must not trap future attempts in cache-only mode.
+                for name in ('vae','Qwen3-Embedding-0.6B',self.lm,model):
+                    self.cache_marker(name).unlink(missing_ok=True)
+                raise
+            self.worker_ready = True
+            if remove_weights and previous != model and previous in registry and registry[previous]['available']:
+                target = checkpoints / previous
+                try:
+                    if target.is_dir() and not target.is_symlink(): shutil.rmtree(target)
+                    self.cache_marker(previous).unlink(missing_ok=True)
+                except Exception as exc:
+                    self.cache_warning = '이전 가중치 정리 실패 (새 모델 유지): '+str(exc)
+        def begin_prepare(self, model, remove_weights=False):
+            if self.gen_thread is not None and self.gen_thread.is_alive():
+                raise RuntimeError('음악 생성 및 저장 완료 후 모델을 변경하세요.')
+            if self.setup_thread is not None and self.setup_thread.is_alive():
+                return False
+            self.setup_started = time.monotonic()
+            self.setup_phase = '시작 요청 접수 · 설치 준비 중'
+            self.setup_result = None
+            self.selection_error = None
+            self.root.mkdir(parents=True, exist_ok=True)
+            (self.root / 'setup.log').write_text('', encoding='utf-8')
+            self.log = None
+            def work():
+                try:
+                    self.prepare(model, remove_weights)
+                except Exception as exc:
+                    self.release()
+                    self.setup_result = (False, traceback.format_exc() + '\n' + self.tail(self.root / 'setup.log') + '\n' + self.tail())
+                else:
+                    self.setup_result = (True, model)
+            self.setup_thread = threading.Thread(target=work, daemon=True, name='MusicAI-setup')
+            self.setup_thread.start()
+            return True
+        def setup_snapshot(self):
+            elapsed = int(time.monotonic() - self.setup_started) if self.setup_started is not None else 0
+            log = self.tail(self.root / 'setup.log')
+            if self.log is not None:
+                log += '\n' + self.tail()
+            return self.setup_phase, elapsed, log[-3000:]
+        def switch(self, remove_weights=False):
+            if any(t is not None and t.is_alive() for t in (self.gen_thread,self.setup_thread)):
+                raise RuntimeError('모델 준비 또는 음악 생성·저장 중에는 모델을 변경할 수 없습니다.')
+            # Enter the chooser without unloading; release only on a different model request.
+            self.remember_result(self.gen_result)
+            self.view = None
+            self.last_generation = None
+        def audio_op(self, command, **args):
+            script = self.root / 'musicai_audio_ops.py'
+            self.root.mkdir(parents=True, exist_ok=True)
+            script.write_text(AUDIO_SOURCE, encoding='utf-8')
+            python = self.repo / '.venv/bin/python'
+            if not python.exists(): raise RuntimeError('오디오 환경을 먼저 준비하세요.')
+            result = subprocess.run([str(python), str(script), command, json.dumps(args, ensure_ascii=False)], capture_output=True, text=True, env=self.env, timeout=300)
+            if result.returncode: raise RuntimeError(result.stderr[-4000:] or '오디오 처리 실패')
+            return json.loads(result.stdout.strip().splitlines()[-1])
+        def load_edit_source(self, fs, upload, remote, recent_index, record=None):
+            if self.gen_thread is not None and self.gen_thread.is_alive(): raise RuntimeError('생성 및 저장이 끝난 후 음원을 불러오세요.')
+            folder = self.root / 'sources' / uuid.uuid4().hex
+            folder.mkdir(parents=True)
+            if upload:
+                entry = upload[0]
+                name = Path(entry.name).name
+                if len(entry.contents)>100_000_000: raise ValueError('브라우저 업로드는 100MB 이하입니다.')
+                path = folder / ('original' + Path(name).suffix.lower())
+                path.write_bytes(entry.contents)
+            elif remote.strip():
+                remote = remote.strip()
+                if not remote.startswith('MusicAI/outputs/') or len(Path(remote).parts)!=3 or Path(remote).name in ('.','..'):
+                    raise ValueError('MusicAI/outputs/ 아래의 음원 파일 경로를 입력하세요.')
+                name = Path(remote).name
+                path = folder / ('original' + Path(name).suffix.lower())
+                with fs.open(remote,'rb') as src, path.open('wb') as dst:
+                    total = 0
+                    while True:
+                        chunk = src.read(1024*1024)
+                        if not chunk: break
+                        total += len(chunk)
+                        if total>256_000_000: raise ValueError('Drive 원본은 256MB 이하만 지원합니다.')
+                        dst.write(chunk)
+            else:
+                tracks = (record if record is not None else (self.gen_result or {})).get('tracks',[])
+                i = int(recent_index)-1
+                if not 0<=i<len(tracks): raise ValueError('업로드, Drive 경로 또는 최근 결과 번호를 지정하세요.')
+                path = Path(tracks[i]['path']); name=path.name
+            if path.suffix.lower() not in ('.wav','.flac','.mp3','.ogg','.m4a','.aac'): raise ValueError('지원 오디오 형식이 아닙니다.')
+            info = self.audio_op('load', src=str(path), out=str(folder))
+            return dict(info,name=name,origin=remote.strip() if remote.strip() and not upload else name)
+        def save_named_result(self, fs, index, title, record=None):
+            # Save the selected completed record. Never replace a Drive file.
+            if self.gen_thread is not None and self.gen_thread.is_alive():
+                raise RuntimeError('생성 및 자동 저장이 끝난 후 저장하세요.')
+            if self.setup_thread is not None and self.setup_thread.is_alive():
+                raise RuntimeError('모델 준비가 끝난 후 저장하세요.')
+            if fs is None: raise RuntimeError('Google Drive 연결 없음')
+            record = record if record is not None else (self.gen_result or {})
+            tracks = record.get('tracks', [])
+            if not 0 <= index < len(tracks): raise ValueError('저장할 결과 음원을 선택하세요.')
+            track = tracks[index]
+            path = Path(track['path'])
+            suffix = path.suffix.lower()
+            if suffix not in ('.wav','.flac','.mp3','.ogg','.m4a','.aac') or not path.is_file():
+                raise ValueError('로컬 결과 음원이 없습니다. 다시 생성하거나 편집하세요.')
+            import unicodedata
+            name = unicodedata.normalize('NFC', str(title)).strip()
+            if name.lower().endswith(suffix): name = name[:-len(suffix)].strip()
+            if not name or name in ('.','..') or name.endswith('.') or len(name.encode('utf-8')) > 180:
+                raise ValueError('파일 이름을 입력하세요. 이름은 UTF-8 180바이트 이하입니다.')
+            if any(c in '/\\:*?"<>|' or unicodedata.category(c).startswith('C') for c in name):
+                raise ValueError('파일 이름에 경로 구분자나 특수문자, 제어 문자를 사용할 수 없습니다.')
+            if Path(name).suffix.lower() in ('.wav','.flac','.mp3','.ogg','.m4a','.aac'):
+                raise ValueError('확장자는 원본 형식으로 자동 지정됩니다. 이름만 입력하세요.')
+            folder = 'MusicAI/outputs'
+            if not fs.exists(folder): fs.makedirs(folder, exist_ok=True)
+            if hasattr(fs, 'invalidate_cache'): fs.invalidate_cache(folder)
+            occupied = {str(p).rsplit('/',1)[-1].casefold() for p in fs.ls(folder, detail=False)}
+            prior = track.setdefault('manual_saves', {})
+            # A repeated click for a successfully saved title is idempotent.
+            existing = prior.get(name)
+            if existing and fs.exists(existing['path']):
+                return dict(existing, repeated=True)
+            for i in range(1,1001):
+                filename = name + ('' if i==1 else f'_{i:02d}') + suffix
+                remote = folder + '/' + filename
+                if filename.casefold() not in occupied and (filename+'.json').casefold() not in occupied and not fs.exists(remote) and not fs.exists(remote+'.json'):
+                    break
+            else: raise RuntimeError('사용 가능한 파일 이름을 찾지 못했습니다.')
+            # The UI runs one save at a time, and automatic uploads have completed.
+            with path.open('rb') as src, fs.open(remote,'wb') as dst:
+                shutil.copyfileobj(src,dst,1024*1024)
+            track['storage'] = remote
+            outcome = dict(path=remote, warning='', repeated=False)
+            try:
+                meta = dict(track.get('metadata', {}), saved_name=filename,
+                            saved_manually=True, saved_at=datetime.datetime.now(datetime.timezone.utc).isoformat())
+                with fs.open(remote+'.json','wb') as dst:
+                    dst.write(json.dumps(meta, ensure_ascii=False).encode('utf-8'))
+            except Exception as exc:
+                outcome['warning'] = '음원은 저장됐지만 설정 정보(JSON) 저장 실패: ' + str(exc)
+            prior[name] = dict(outcome)
+            self.remember_result(record)
+            return outcome
+        def begin_generation(self, fs, settings):
+            if self.gen_thread is not None and self.gen_thread.is_alive():
+                return False
+            if not settings.get('cpu_edit') and (self.proc is None or self.proc.poll() is not None):
+                raise RuntimeError('모델 프로세스 종료. 모델을 다시 선택하세요.')
+            settings = dict(settings)
+            model = self.active_model
+            self.gen_started = time.monotonic()
+            self.batch_index = 1
+            self.batch_total = settings.get('repeats', 1)
+            self.gen_status = ('요청 접수 · 시작 로그 저장 중', 0, '측정 전')
+            self.remember_result(self.gen_result)
+            self.gen_result = None
+            self.upload_status = (0, 0, 0, settings['count'] * self.batch_total if settings['save'] else 0)
+            def work():
+                tracks = []
+                futures = []
+                generation_seconds = 0.0
+                save_seconds = 0.0
+                saved = failed = queued = 0
+                upload_lock = threading.Lock()
+                error = None
+                def upload(track, batch_settings, seconds):
+                    nonlocal saved, failed, save_seconds
+                    path = Path(track['path'])
+                    started = time.monotonic()
+                    try:
+                        remote = 'MusicAI/outputs/' + path.parent.name + '_' + path.name
+                        with path.open('rb') as src, fs.open(remote, 'wb') as dst:
+                            shutil.copyfileobj(src, dst, 1024*1024)
+                        with fs.open(remote+'.json','wb') as meta:
+                            meta.write(json.dumps(dict(batch_settings, requested_seed=batch_settings.get('seed'), model=model, lm=self.lm, seed=track.get('seed'), sample_rate=track.get('sample_rate'), generation_seconds=seconds), ensure_ascii=False).encode())
+                        track['storage'] = remote
+                        ok = True
+                    except Exception as exc:
+                        track['storage'] = f'Drive 저장 오류: {exc} (로컬 음원 유지)'
+                        ok = False
+                    with upload_lock:
+                        saved += int(ok)
+                        failed += int(not ok)
+                        save_seconds += time.monotonic()-started
+                        self.upload_status = (saved, failed, queued, self.upload_status[3])
+                try:
+                    self.save_debug(fs, 'generation_start', json.dumps(dict(model=model, **{k:v for k,v in settings.items() if k not in ('prompt','lm_negative_prompt','lyrics')}), ensure_ascii=False))
+                    # Only one Drive writer. GPU generation continues while completed audio uploads.
+                    with ThreadPoolExecutor(max_workers=1, thread_name_prefix='MusicAI-upload') as uploader:
+                        try:
+                            prepared = None
+                            if settings.get('edit_op'):
+                                self.gen_status = ('편집 원본 준비 중', 0, '측정 중')
+                                prep_start = time.monotonic()
+                                prepared = self.audio_op('prepare', s=settings, out=str(self.root/'edits'/uuid.uuid4().hex))
+                                if not settings.get('cpu_edit'):
+                                    settings.update(prepared)
+                            for batch in range(1, self.batch_total + 1):
+                                self.batch_index = batch
+                                batch_settings = dict(settings, batch_index=batch)
+                                if settings.get('seed') is not None:
+                                    batch_settings['seed'] = settings['seed'] + (batch-1)*settings['count']
+                                self.gen_status = (f'배치 {batch}/{self.batch_total} · 생성 준비', 0, '측정 중')
+                                if settings.get('cpu_edit'):
+                                    result = dict(prepared, generation_seconds=time.monotonic()-prep_start)
+                                    self.gen_status = ('CPU 편집 완료', 100, '완료')
+                                else:
+                                    result = self.job(batch_settings)
+                                generation_seconds += result['generation_seconds']
+                                if batch_settings.get('task_type') == 'repaint':
+                                    self.gen_status = ('원본 구간 보존 · 결과 합성', 99, '마무리 중')
+                                    for source_track in result['tracks']:
+                                        raw_path = Path(source_track['path'])
+                                        dest = self.root/'edits'/uuid.uuid4().hex
+                                        dest.mkdir(parents=True)
+                                        fixed = self.audio_op('preserve', s=batch_settings, generated=str(raw_path), out=str(dest))
+                                        source_track.update(fixed)
+                                for source_track in result['tracks']:
+                                    track = dict(source_track, storage='로컬 임시 저장')
+                                    track['metadata'] = dict(batch_settings, requested_seed=batch_settings.get('seed'), model=model, lm=self.lm, seed=track.get('seed'), sample_rate=track.get('sample_rate'), generation_seconds=result['generation_seconds'])
+                                    tracks.append(track)
+                                    if batch_settings['save']:
+                                        with upload_lock:
+                                            queued += 1
+                                            self.upload_status = (saved, failed, queued, self.upload_status[3])
+                                        futures.append(uploader.submit(upload, track, dict(batch_settings), result['generation_seconds']))
+                        except Exception:
+                            error = traceback.format_exc()
+                        self.gen_status = ('생성 중단 · 이전 음원 저장 마무리' if error else '전체 생성 완료 · 남은 Drive 저장 대기', self.gen_status[1] if error else 100, '저장 시간 미측정')
+                        for future in futures:
+                            future.result()
+                    self.gen_status = ('디버그 로그 저장 중', self.gen_status[1], '마무리 중')
+                    log_start = time.monotonic()
+                    event = 'generation_error' if error else 'generation_success'
+                    debug = self.save_debug(fs, event, f'count={len(tracks)}; generation_seconds={generation_seconds}; saved={saved}; failed={failed}; batches={self.batch_total}\n{error or ""}')
+                    self.gen_result = dict(ok=not bool(error), error=error or '', log=self.tail() if error else '', tracks=tracks, model=model, steps=settings['inference_steps'], generation_seconds=generation_seconds, save_seconds=save_seconds+time.monotonic()-log_start, wall_seconds=time.monotonic()-self.gen_started, saved=saved, failed=failed, debug=debug)
+                    self.gen_status = ('실패 · 부분 결과 보존' if error else '완료', self.gen_status[1], '완료')
+                except Exception as exc:
+                    debug = self.save_debug(fs, 'generation_error', traceback.format_exc())
+                    self.gen_result = dict(ok=False, error=str(exc), log=self.tail(), debug=debug, tracks=tracks, model=model, steps=settings['inference_steps'], generation_seconds=generation_seconds, save_seconds=save_seconds, wall_seconds=time.monotonic()-self.gen_started, saved=saved, failed=failed)
+                    self.gen_status = ('실패', self.gen_status[1], '실패')
+                finally:
+                    self.remember_result(self.gen_result)
+            self.gen_thread = threading.Thread(target=work, daemon=True, name='MusicAI-generation')
+            self.gen_thread.start()
+            return True
+        def job(self, settings, loading=False):
+            if self.proc is None or self.proc.poll() is not None:
+                raise RuntimeError(f'모델 프로세스가 종료되었습니다. 종료 코드: {self.proc.poll() if self.proc is not None else self.last_exit}. 모델을 다시 선택하세요.')
+            job = self.root / 'outputs' / uuid.uuid4().hex
+            job.mkdir(parents=True)
+            req, progress, result = [job / (n + '.json') for n in ('request','progress','result')]
+            data = dict(settings, model=self.model, lm=self.lm, output_dir=str(job), progress_file=str(progress), result_file=str(result))
+            req.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+            started = time.monotonic()
+            key = (self.model, settings.get('task_type','text2music'), settings.get('edit_op'), settings.get('duration'), settings.get('count'), settings.get('format'), settings.get('inference_steps'), settings.get('guidance_scale'), settings.get('thinking'), settings.get('lm_temperature'), settings.get('lm_cfg_scale'), settings.get('lm_top_p'), settings.get('lm_top_k'), settings.get('use_cot_caption'), settings.get('use_cot_metas'), settings.get('use_cot_language'), settings.get('use_constrained_decoding'))
+            samples = self.history.get(key, [])
+            estimate = statistics.median(samples) if samples else None
+            shown = 0
+            generation_start = None
+            try:
+                self.proc.stdin.write(json.dumps(str(req)) + '\n'); self.proc.stdin.flush()
+                with contextlib.nullcontext():
+                    while not result.exists():
+                        if self.proc.poll() is not None:
+                            if result.exists(): break
+                            raise RuntimeError(f'모델 작업 프로세스 종료: {self.proc.returncode}')
+                        now = time.monotonic()
+                        if now - started > 3600: raise TimeoutError('작업 시간 제한 초과')
+                        value, desc, phase = shown, '준비 중', 'load'
+                        if progress.exists():
+                            state = json.loads(progress.read_text(encoding='utf-8'))
+                            value = max(shown, min(99, int(state['progress']*100)))
+                            desc, phase = state['description'], state['phase']
+                        eta = '모델 준비 중' if loading else '기록 수집 중'
+                        if phase == 'generate' and not loading:
+                            if generation_start is None: generation_start = now
+                            spent = now - generation_start
+                            if estimate and estimate > spent: eta = f'약 {estimate-spent:.0f}초'
+                            elif 10 <= value < 95 and spent >= 3: eta = f'약 {spent*(100-value)/value:.0f}초 (진행률 기준)'
+                            elif value >= 95: eta = '마무리 중'
+                        if loading:
+                            self.setup_phase = 'GPU 모델 로딩 · ' + desc
+                        else:
+                            self.gen_status = (f'배치 {self.batch_index}/{self.batch_total} · {desc}', value, eta)
+                        shown = value
+                        time.sleep(.4)
+                    response = json.loads(result.read_text(encoding='utf-8'))
+                    if not response['ok']: raise RuntimeError(response['error'])
+                    if not loading:
+                        self.gen_status = ('음악 생성 완료 · 저장 준비 중', 100, '저장 시간 미측정')
+                if not loading:
+                    self.history[key] = (samples + [response['generation_seconds']])[-8:]
+                return dict(response, elapsed=time.monotonic()-started)
+            except BaseException:
+                self.release()
+                raise
+    AUDIO_SOURCE = "import json, sys, math, shutil, subprocess\nfrom pathlib import Path\nimport numpy as np\nimport soundfile as sf\nfrom scipy.signal import resample_poly\nSR=48000\nMAX_SECONDS=600\n\ndef read_audio(path):\n    try:\n        info=sf.info(path)\n        if info.duration > MAX_SECONDS+0.01: raise ValueError('입력 음원은 600초 이하만 지원합니다.')\n        a,sr=sf.read(path,dtype='float32',always_2d=True)\n    except ValueError:\n        raise\n    except Exception:\n        ff=shutil.which('ffmpeg')\n        if not ff: raise RuntimeError('음원 디코딩 실패. WAV/FLAC 파일을 사용하세요.')\n        p=subprocess.run([ff,'-v','error','-i',str(path),'-t',str(MAX_SECONDS+1),'-f','f32le','-ac','2','-ar',str(SR),'-'],capture_output=True,check=True,timeout=180)\n        a=np.frombuffer(p.stdout,dtype='<f4').reshape(-1,2).copy();sr=SR\n    if not len(a) or len(a)/sr>MAX_SECONDS+0.01: raise ValueError('음원 길이는 0초 초과, 600초 이하이어야 합니다.')\n    if not np.isfinite(a).all(): raise ValueError('음원에 유효하지 않은 샘플이 있습니다.')\n    if a.shape[1]==1: a=np.repeat(a,2,axis=1)\n    elif a.shape[1]>2: a=np.repeat(a.mean(axis=1,keepdims=True),2,axis=1)\n    if sr!=SR:\n        g=math.gcd(sr,SR); a=resample_poly(a,SR//g,sr//g,axis=0).astype('float32')\n    return a\n\ndef write_audio(path,a):\n    if not len(a) or not np.isfinite(a).all(): raise ValueError('출력 음원이 비어 있거나 유효하지 않습니다.')\n    sf.write(path,np.clip(a,-1,1),SR,subtype='PCM_24')\n\ndef load(src,out):\n    a=read_audio(src); out=Path(out);out.mkdir(parents=True,exist_ok=True)\n    path=out/'source.wav';write_audio(path,a)\n    preview=out/'preview.wav';sf.write(preview,resample_poly(a.mean(axis=1),1,2),SR//2,subtype='PCM_16')\n    peaks=[round(float(np.max(np.abs(a[i:j]))),4) if j>i else 0 for i,j in zip(np.linspace(0,len(a),241,dtype=int)[:-1],np.linspace(0,len(a),241,dtype=int)[1:])]\n    return dict(path=str(path),preview=str(preview),duration=len(a)/SR,peaks=peaks)\n\ndef segment_preview(src,start,end,out):\n    info=sf.info(src)\n    if info.samplerate!=SR or info.channels!=2: raise ValueError('정규화된 편집 원본이 필요합니다.')\n    first,last=idx(start),idx(end)\n    if not 0<=first<last<=info.frames: raise ValueError('유효한 구간을 선택하세요.')\n    with sf.SoundFile(src) as f:\n        f.seek(first); a=f.read(last-first,dtype='float32',always_2d=True)\n    out=Path(out);out.mkdir(parents=True,exist_ok=True)\n    path=out/'selection.wav'\n    sf.write(path,resample_poly(a.mean(axis=1),1,2),SR//2,subtype='PCM_16')\n    return dict(preview=str(path),duration=(last-first)/SR)\n\ndef idx(t): return int(round(float(t)*SR))\ndef fade_mix(a,b):\n    n=len(a); w=np.linspace(0,1,n,dtype='float32')[:,None]\n    return a*(1-w)+b*w\n\ndef join(a,b,n):\n    if not 0<=n<min(len(a),len(b)): raise ValueError('크로스페이드 길이는 각 음원보다 짧아야 합니다.')\n    return np.concatenate([a[:-n],fade_mix(a[-n:],b[:n]),b[n:]]) if n else np.concatenate([a,b])\n\ndef prepare(s,out):\n    a=read_audio(s['source_a']); op=s['edit_op'];out=Path(out);out.mkdir(parents=True,exist_ok=True)\n    b=read_audio(s['source_b']) if op in ('bridge','crossfade') else None\n    n=idx(s.get('edit_seconds',0)); start=idx(s.get('edit_start',0));end=idx(s.get('edit_end',len(a)/SR))\n    if op in ('repaint','trim','loop','fade','normalize') and not 0<=start<end<=len(a):raise ValueError('선택 구간이 음원 범위를 벗어났습니다.')\n    if op=='extend_end': start=len(a);end=start+n; a=np.concatenate([a,np.zeros((n,2),np.float32)])\n    elif op=='extend_start': start=0;end=n;a=np.concatenate([np.zeros((n,2),np.float32),a])\n    elif op=='bridge': start=len(a);end=start+n;a=np.concatenate([a,np.zeros((n,2),np.float32),b])\n    if op in ('repaint','extend_end','extend_start','bridge'):\n        if not 3*SR<=end-start<=90*SR:raise ValueError('AI 편집 구간은 3~90초로 설정하세요.')\n        if not 10*SR<=len(a)<=MAX_SECONDS*SR:raise ValueError('AI 편집 전체 길이는 10~600초여야 합니다.')\n        path=out/'context.wav';write_audio(path,a)\n        return dict(src_audio=str(path),task_type='repaint',repainting_start=start/SR,repainting_end=end/SR,duration=len(a)/SR)\n    if op=='cover':\n        if not 10*SR<=len(a)<=MAX_SECONDS*SR:raise ValueError('커버 음원은 10~600초여야 합니다.')\n        return dict(src_audio=s['source_a'],task_type='cover',duration=len(a)/SR,audio_cover_strength=float(s['cover_strength']))\n    if op=='crossfade': a=join(a,b,n)\n    elif op=='trim': a=a[start:end]\n    elif op=='loop':\n        a=a[start:end]; repeats=int(s['loop_repeats']);\n        if not 2<=repeats<=20:raise ValueError('반복 횟수는 2~20회입니다.')\n        if not 0<=n<len(a):raise ValueError('크로스페이드 길이는 선택 구간보다 짧아야 합니다.')\n        if len(a)*repeats-n*(repeats-1)>MAX_SECONDS*SR:raise ValueError('출력 길이는 600초 이하여야 합니다.')\n        original=a\n        for _ in range(repeats-1):a=join(a,original,n)\n    elif op=='fade':\n        a=a[start:end].copy(); n=min(n,len(a)//2)\n        if n:a[:n]*=np.linspace(0,1,n,dtype='float32')[:,None];a[-n:]*=np.linspace(1,0,n,dtype='float32')[:,None]\n    elif op=='normalize':\n        a=a[start:end]; peak=float(np.max(np.abs(a)))\n        if peak>0:a=a*(10**(-1/20)/peak)\n    else:raise ValueError('지원하지 않는 편집')\n    if len(a)>MAX_SECONDS*SR:raise ValueError('출력 길이는 600초 이하여야 합니다.')\n    path=out/'edited.wav';write_audio(path,a)\n    return dict(tracks=[dict(path=str(path),seed=None,sample_rate=SR)])\n\ndef preserve(s,generated,out):\n    # Only replace the selected section; leave the canonical source outside it unchanged.\n    base=read_audio(s['src_audio']); gen=read_audio(generated)\n    start=idx(s['repainting_start']);end=idx(s['repainting_end'])\n    if len(gen)<end:raise ValueError('AI 출력 길이가 편집 구간보다 짧습니다. 원본은 유지됩니다.')\n    if abs(len(gen)-len(base))>SR:raise ValueError('AI 출력 전체 길이가 예상과 다릅니다. 원본은 유지됩니다.')\n    segment=gen[start:end].copy();n=min(idx(.08),len(segment)//2)\n    # Only blend edges where original context exists; padded silence should not fade the original away.\n    if n and start>0 and s.get('edit_op') not in ('extend_end','bridge'):\n        segment[:n]=fade_mix(base[start:start+n],segment[:n])\n    if n and end<len(base) and s.get('edit_op') not in ('extend_start','bridge'):\n        segment[-n:]=fade_mix(segment[-n:],base[end-n:end])\n    base[start:end]=segment\n    path=Path(out)/'preserved.wav';write_audio(path,base)\n    return dict(path=str(path),sample_rate=SR)\n\nif __name__=='__main__':\n    cmd=sys.argv[1]; args=json.loads(sys.argv[2]); result=globals()[cmd](**args); print(json.dumps(result))\n"
+    WORKER_SOURCE = '\nimport os\nimport sys\nimport json\nimport time\nimport traceback\nfrom pathlib import Path\n\n# Watch the kernel process, not the short-lived thread that spawned us.\nif sys.platform.startswith("linux"):\n    import threading\n    import signal\n    parent = int(sys.argv[1])\n    if os.getppid() != parent:\n        sys.exit(1)\n    def watch_kernel():\n        while os.getppid() == parent:\n            time.sleep(1)\n        print("MusicAI: kernel exited; stopping worker", file=sys.stderr, flush=True)\n        os.killpg(os.getpgrp(), signal.SIGTERM)\n    threading.Thread(target=watch_kernel, daemon=True, name="kernel-watch").start()\n\nroot = Path(__file__).resolve().parent\nhandlers = None\nmodel_key = None\n\n\ndef write_json(path, data):\n    path = Path(path)\n    tmp = path.with_suffix(".tmp")\n    tmp.write_text(json.dumps(data, ensure_ascii=False, default=str), encoding="utf-8")\n    tmp.replace(path)\n\n\ndef run_job(request):\n    global handlers, model_key\n    def report(ratio, desc, phase="generate"):\n        write_json(request["progress_file"], {\n            "progress": ratio, "description": str(desc), "phase": phase\n        })\n\n    key = (request["model"], request["lm"])\n    if handlers is None:\n        report(0, "라이브러리 불러오는 중", "load")\n        from acestep.handler import AceStepHandler\n        from acestep.llm_inference import LLMHandler\n        dit = AceStepHandler()\n        llm = LLMHandler()\n        report(0, f"{key[0]} 모델 로딩 중", "load")\n        status, ok = dit.initialize_service(\n            project_root=str(root), config_path=key[0], device="cuda",\n            offload_to_cpu=False, offload_dit_to_cpu=False\n        )\n        if not ok:\n            raise RuntimeError(status)\n        report(0, "4B 언어 모델 로딩 중", "load")\n        status, ok = llm.initialize(\n            checkpoint_dir=str(root / "checkpoints"),\n            lm_model_path=key[1], backend="pt", device="cuda"\n        )\n        if not ok:\n            raise RuntimeError(status)\n        handlers = (dit, llm)\n        model_key = key\n    elif key != model_key:\n        raise RuntimeError("모델 변경 전 기존 프로세스를 해제하세요.")\n\n    if request.get("task") == "load":\n        write_json(request["result_file"], {"ok": True})\n        return\n\n    from acestep.inference import GenerationParams, GenerationConfig, generate_music\n    import inspect\n    advanced = {name: request[name] for name in (\n        "lm_cfg_scale", "lm_temperature", "lm_top_p", "lm_top_k",\n        "lm_negative_prompt", "use_cot_caption", "use_cot_metas",\n        "use_cot_language", "use_constrained_decoding"\n    ) if name in request}\n    supported = inspect.signature(GenerationParams).parameters\n    unsupported = sorted(set(advanced) - set(supported))\n    if unsupported:\n        raise RuntimeError("설치된 ACE-Step 버전에서 지원하지 않는 설정: " + ", ".join(unsupported))\n    edit_args = {name: request[name] for name in ("src_audio", "repainting_start", "repainting_end", "audio_cover_strength") if name in request}\n    if set(edit_args) - set(supported):\n        raise RuntimeError("설치된 ACE-Step API가 편집 설정을 지원하지 않습니다: " + str(sorted(set(edit_args)-set(supported))))\n    if request.get("task_type") == "repaint" and "chunk_mask_mode" in supported:\n        edit_args["chunk_mask_mode"] = "explicit"\n    params = GenerationParams(\n        task_type=request.get("task_type", "text2music"), caption=request["prompt"],\n        lyrics=request.get("lyrics", "[Instrumental]"), instrumental=request.get("instrumental", True),\n        duration=request["duration"], bpm=request["bpm"],\n        thinking=bool(request.get("thinking", True)), inference_steps=int(request["inference_steps"]),\n        guidance_scale=float(request["guidance_scale"]), **advanced, **edit_args\n    )\n    config = GenerationConfig(\n        batch_size=request["count"], audio_format=request["format"],\n        use_random_seed=request.get("seed") is None,\n        **({"seeds": [request["seed"] + i for i in range(request["count"])]} if request.get("seed") is not None else {})\n    )\n\n    def progress(ratio, desc="", **kwargs):\n        try:\n            if isinstance(ratio, (tuple, list)):\n                ratio = ratio[0] / ratio[1] if ratio[1] else 0\n            value = min(0.99, max(0.0, float(ratio)))\n        except (TypeError, ValueError, IndexError):\n            return\n        report(value, desc or "음악 생성 중")\n\n    report(0, "모델 준비 완료 · 음악 생성 시작")\n    start = time.monotonic()\n    result = generate_music(*handlers, params=params, config=config,\n                            save_dir=request["output_dir"], progress=progress)\n    if not result.success:\n        raise RuntimeError(result.status_message)\n    tracks = []\n    for audio in result.audios:\n        path = Path(audio["path"]).resolve()\n        if not path.is_file():\n            raise FileNotFoundError(path)\n        tracks.append({"path": str(path),\n                       "seed": (audio.get("params") or {}).get("seed"),\n                       "sample_rate": audio.get("sample_rate")})\n    if not tracks:\n        raise RuntimeError("생성된 음원 없음")\n    report(0.99, "결과 정리 중")\n    write_json(request["result_file"], {\n        "ok": True, "tracks": tracks, "generation_seconds": time.monotonic() - start\n    })\n\n\n# 외부 서버 없이 stdin으로 요청을 받아 순서대로 실행\nfor line in sys.stdin:\n    try:\n        request_path = json.loads(line)\n        if request_path is None:\n            break\n        request = json.loads(Path(request_path).read_text(encoding="utf-8"))\n        try:\n            run_job(request)\n        except Exception:\n            error = traceback.format_exc()\n            print(error, file=sys.stderr, flush=True)\n            write_json(request["result_file"], {"ok": False, "error": error})\n            break\n    except Exception:\n        traceback.print_exc()\n        break\n'
+    _old_manager = getattr(sys, "_musicai_studio_manager", None)
+    if _old_manager is not None:
+        _pending = getattr(_old_manager, "setup_thread", None)
+        if _pending is not None and _pending.is_alive():
+            raise RuntimeError("기존 모델 설치가 진행 중입니다. 완료 후 다시 실행하세요.")
+        _pending_generation = getattr(_old_manager, 'gen_thread', None)
+        if _pending_generation is not None and _pending_generation.is_alive():
+            raise RuntimeError('기존 음악 생성 또는 저장이 진행 중입니다. 완료 후 다시 실행하세요.')
+    manager = Manager()
+    manager.load_preferences(fs)
+    if _old_manager is not None:
+        manager.remember_result(getattr(_old_manager, "gen_result", None))
+        if not manager.adopt_worker(_old_manager):
+            _old_manager.release()
+        atexit.unregister(_old_manager.release)
+    sys._musicai_studio_manager = manager
+    _registered_cleanup = atexit.register(manager.release)
+    if not manager.reused_worker and (manager.root / 'setup.log').exists():
+        _prior = manager.save_debug(fs, 'previous_session', include_history=True)
+    return manager, registry
+
+@app.cell
+def _(mo, registry, manager):
+    chooser = mo.ui.dropdown(options={v['name']: k for k,v in registry.items() if v['available']}, value=registry[manager.model]['name'] if manager.model in registry and registry[manager.model]['available'] else 'ACE-Step 1.5 XL Turbo', label='사용 모델')
+    select_button = mo.ui.button(value=0, on_click=lambda n: n+1, label='선택 모델 준비 및 시작', kind='success', full_width=True)
+    change = mo.ui.button(value=0, on_click=lambda n: n+1, label='모델 선택 화면으로 돌아가기')
+    remove = mo.ui.checkbox(value=False, label='다른 모델 로딩 성공 후 이전 음악 모델 가중치 삭제 (기본: 보존)')
+    return chooser, select_button, change, remove
+
+@app.cell
+def _(mo, manager):
+    get_stage, set_stage = mo.state(('ready', manager.model) if manager.ready_for(manager.model) else ('idle', None))
+    return get_stage, set_stage
+
+@app.cell
+def _(chooser, select_button, change, remove, manager, set_stage, set_generation):
+    _select = select_button.value
+    _change = change.value
+    if _change and manager.last_switch != _change:
+        manager.last_switch = _change
+        if manager.active_model is not None:
+            try:
+                manager.switch(remove.value)
+                manager.active_model = None
+                manager.selection_error = None
+                set_generation(('idle', None))
+                set_stage(('idle', None))
+            except Exception as _error:
+                manager.selection_error = str(_error)
+                print(manager.selection_error, flush=True)
+    elif _select and manager.last_selection != _select:
+        manager.last_selection = _select
+        if manager.active_model is None:
+            try:
+                if manager.ready_for(chooser.value):
+                    manager.active_model = chooser.value
+                    manager.reused_worker = True
+                    set_stage(('ready', chooser.value))
+                elif manager.begin_prepare(chooser.value, remove.value):
+                    set_stage(('preparing', chooser.value))
+            except Exception as _error:
+                manager.selection_error = str(_error)
+                set_stage(('error', None))
+    return
+
+@app.cell
+def _(get_stage):
+    _stage, _model = get_stage()
+    active_model = _model if _stage == 'ready' else None
+    return (active_model,)
+
+@app.cell
+def _(mo, registry, chooser, select_button, change, remove, get_stage, manager):
+    _stage, _model = get_stage()
+    _rows = [{'모델':v['name'], '용도':v['description'], '현재 사용 가능': '생성 · 편집 · 4B LM' if v['available'] else '통합 예정'} for v in registry.values()]
+    _items = [mo.md('**MusicAI Studio · v1.6 Alpha.7**')]
+    if _stage == 'preparing':
+        _items.append(mo.md(f'## 모델 준비 중: {registry[_model]["name"]}\n요청을 받았습니다. 설치가 완료되면 음악 생성 화면으로 이동합니다.'))
+    elif _stage == 'ready':
+        _items = [mo.hstack([mo.vstack([mo.md('**MusicAI STUDIO** · v1.6 Alpha.7'),mo.md(f'{registry[_model]["name"]} · 4B LM · GPU 준비 완료')],gap=0)],justify='space-between',align='center').style({'padding':'10px 14px','border-left':'4px solid #6495c9','border-radius':'8px','background':'rgba(100,149,201,.08)'})]
+        if manager.reused_worker and manager.ready_for(_model):
+            _items.append(mo.md(f'기존 GPU 모델 재사용 · PID {manager.proc.pid} · 다운로드/로딩 생략'))
+        if getattr(manager,'cache_warning',''): _items.append(mo.plain_text(manager.cache_warning).callout(kind='warn'))
+        if manager.selection_error:
+            _items.append(mo.plain_text(manager.selection_error))
+    else:
+        _items.extend([mo.md('동일 모델은 GPU에서 재사용합니다. 다른 모델을 선택할 때만 기존 모델을 해제합니다.'), mo.ui.table(_rows, selection=None), chooser, remove, select_button, mo.md(f'선택한 모델: **{registry[chooser.value]["name"]}**'), mo.md('음악 생성 · 가사/보컬 · AI 편집 · CPU 편집')])
+        if manager.selection_error:
+            _items.extend([mo.md('**모델 준비 또는 정리 실패. 로그를 확인하세요.**'), mo.plain_text(manager.selection_error)])
+    if _stage != 'ready' or '실패' in manager.log_status:
+        _items.append(mo.md(manager.log_status))
+    mo.vstack(_items)
+    return
+
+@app.cell
+def _(mo, get_stage):
+    setup_refresh = mo.ui.refresh(options=['1s','2s','5s'], default_interval='2s', label='설치 상태 자동 갱신') if get_stage()[0] == 'preparing' else None
+    setup_refresh
+    return (setup_refresh,)
+
+@app.cell
+def _(mo, fs, setup_refresh, manager, set_stage):
+    _screen = None
+    if setup_refresh is not None:
+        _tick = setup_refresh.value
+        _phase, _elapsed, _log = manager.setup_snapshot()
+        _screen = mo.vstack([mo.md(f'**현재 단계:** {_phase}  \n**경과 시간:** {_elapsed//60:02d}:{_elapsed%60:02d}  \n실행 중 · 로그가 일시적으로 멈춰도 설치 중일 수 있습니다.'), mo.plain_text(_log or '로그 준비 중')])
+        if manager.setup_result is not None and not manager.setup_thread.is_alive():
+            _ok, _value = manager.setup_result
+            if _ok and (manager.proc is None or manager.proc.poll() is not None):
+                _ok = False
+                _value = f'모델 준비 직후 종료: {manager.proc.poll() if manager.proc else manager.last_exit}'
+            manager.setup_result = None
+            if _ok:
+                manager.active_model = _value
+                manager.save_debug(fs, 'setup_success')
+                set_stage(('ready', _value))
+            else:
+                manager.active_model = None
+                manager.selection_error = _value
+                manager.save_debug(fs, 'setup_error', _value)
+                set_stage(('error', None))
+    _screen
+    return
+
+@app.cell
+def _(mo, active_model, registry, manager):
+    numeric_specs = {
+        'duration': (10, 600, 1, int(manager.preferences['duration']), '길이(초)'),
+        'bpm': (40, 200, 1, 110, 'BPM'),
+        'steps': (1, registry[active_model]['max_steps'] if active_model else 20, 1,
+                  registry[active_model]['steps'] if active_model else 8, '추론 단계'),
+        'cfg': (1, 15, 0.1, 7, 'DiT CFG (음악 생성 반영 강도 · SFT)'),
+        'lm_cfg': (1, 3, 0.1, 2, 'LM CFG (언어 모델 프롬프트 반영 강도)'),
+        'temperature': (0, 2, 0.01, 0.85, 'LM Temperature (생성 다양성)'),
+        'top_p': (0, 1, 0.01, 0.9, 'LM Top-P (1 = 제한 해제)'),
+        'top_k': (0, 100, 1, 0, 'LM Top-K (0 = 제한 해제)'),
+    }
+    get_duration, set_duration = mo.state((numeric_specs['duration'][3], ''), allow_self_loops=True)
+    get_bpm, set_bpm = mo.state((110, ''), allow_self_loops=True)
+    get_steps, set_steps = mo.state((numeric_specs['steps'][3], ''), allow_self_loops=True)
+    get_cfg, set_cfg = mo.state((7, ''), allow_self_loops=True)
+    get_lm_cfg, set_lm_cfg = mo.state((2, ''), allow_self_loops=True)
+    get_temperature, set_temperature = mo.state((0.85, ''), allow_self_loops=True)
+    get_top_p, set_top_p = mo.state((0.9, ''), allow_self_loops=True)
+    get_top_k, set_top_k = mo.state((0, ''), allow_self_loops=True)
+    return numeric_specs, get_duration, set_duration, get_bpm, set_bpm, get_steps, set_steps, get_cfg, set_cfg, get_lm_cfg, set_lm_cfg, get_temperature, set_temperature, get_top_p, set_top_p, get_top_k, set_top_k
+
+@app.cell
+def _(mo):
+    import math as _math
+    from decimal import Decimal as _Decimal, ROUND_HALF_UP as _ROUND_HALF_UP
+
+    def normalize_number(raw, spec, previous):
+        lo, hi, step, default, label = spec
+        try:
+            n = float(str(raw).strip())
+            if not _math.isfinite(n):
+                raise ValueError('non-finite')
+        except (TypeError, ValueError, OverflowError):
+            return previous, f'숫자를 입력하세요. 기존 값 {previous:g}을 유지합니다.'
+        bounded = max(lo, min(hi, n))
+        # Decimal avoids binary float rounding errors at half steps.
+        grid = _Decimal(str(step))
+        q = (_Decimal(str(bounded)) / grid).quantize(_Decimal('1'), rounding=_ROUND_HALF_UP) * grid
+        v = max(lo, min(hi, float(q)))
+        v = int(v) if step == 1 else round(v, max(0, -grid.as_tuple().exponent))
+        if n < lo:
+            msg = f'허용 최솟값 {lo:g}으로 자동 조절했습니다.'
+        elif n > hi:
+            msg = f'허용 최댓값 {hi:g}으로 자동 조절했습니다.'
+        elif n != v:
+            msg = f'설정 단위 {step:g}에 맞춰 {v:g}으로 조절했습니다.'
+        else:
+            msg = ''
+        return v, msg
+
+    from html import escape as _escape
+    def help_icon(description):
+        text = _escape(description, quote=True)
+        return mo.Html(f'<span tabindex="0" title="{text}" data-tooltip="{text}" aria-label="{text}" style="cursor:help;opacity:.75;font-size:.85em;white-space:nowrap">ⓘ</span>')
+
+    def numeric_controls(spec, getter, setter):
+        lo, hi, step, default, label = spec
+        value, warning = getter()
+        def from_text(raw):
+            setter(normalize_number(raw, spec, getter()[0]))
+        def from_slider(raw):
+            setter((normalize_number(raw, spec, getter()[0])[0], ''))
+        explanations = {
+            'DiT CFG': '기본 7. SFT 음악 생성 모델의 조건 반영 강도. 높을수록 조건을 강조하지만 과도하면 음질 저하가 생길 수 있습니다.',
+            'LM CFG': '기본 2. 언어 모델의 프롬프트 반영 강도. 1이면 CFG가 비활성화되며 높은 값이 항상 더 좋은 것은 아닙니다.',
+            'LM Temperature': '기본 0.85. 낮으면 보수적인 선택, 높으면 다양성이 커지는 경향이 있습니다.',
+            'LM Top-P': '기본 0.9. 누적 확률로 후보를 제한합니다. 1은 제한 해제입니다.',
+            'LM Top-K': '기본 0. 후보 개수를 제한합니다. 0은 제한 해제입니다.',
+        }
+        short = label.split(' (')[0]
+        title = mo.hstack([mo.md(f'**{short}**'), help_icon(explanations[short])], justify='start', align='center', gap=0.25) if short in explanations else mo.md(f'**{label}**')
+        slider = mo.ui.slider(lo, hi, step=step, value=value, label='',
+                              show_value=False, debounce=True, full_width=True, on_change=from_slider)
+        entry = mo.ui.text(value=f'{value:g}', label='', debounce=True, on_change=from_text)
+        items = [title, mo.hstack([slider, entry], widths=[2, 1], align='center', gap=0.25)]
+        if warning:
+            items.append(mo.md(warning).callout(kind='warn'))
+        return slider, entry, mo.vstack(items)
+    return normalize_number, numeric_controls, help_icon
+
+@app.cell
+def _(mo, active_model, manager):
+    if active_model is None:
+        inputs, text_inputs = None, None
+    else:
+        text_inputs = mo.md('{prompt}\n{lyrics}').batch(
+            prompt=mo.ui.text_area(value='Playful instrumental background music for Korean variety shows, catchy melodies, lighthearted jazz and funk, no vocals.', label='프롬프트', rows=4, full_width=True),
+            lyrics=mo.ui.text_area(value='', label='가사 (보컬 모드)', rows=5, full_width=True))
+        inputs = mo.md('{mode} {count} {repeats} {format}\n{seed} {auto_bpm} {save}').batch(
+            mode=mo.ui.dropdown(options=['연주곡','가사·보컬'],value='연주곡',label='작업'),
+            auto_bpm=mo.ui.checkbox(value=False,label='BPM 자동 설정'),
+            repeats=mo.ui.dropdown(options=[str(i) for i in range(1,11)],value='1',label='반복 생성 횟수'),
+            seed=mo.ui.text(value='',label='고정 시드 (공란 = 무작위)',debounce=True),
+            count=mo.ui.dropdown(options=['1','2','4'],value=manager.preferences['count'],label='한 번에 생성할 곡 수'),
+            format=mo.ui.dropdown(options=['wav','flac','mp3'],value=manager.preferences['format'],label='형식'),
+            save=mo.ui.checkbox(value=manager.preferences['auto_save'],label='Drive 자동 저장'))
+    return inputs, text_inputs
+
+@app.cell
+def _(active_model, numeric_specs, numeric_controls, get_duration, set_duration):
+    if active_model is not None:
+        duration_slider, duration_entry, _screen = numeric_controls(numeric_specs['duration'], get_duration, set_duration)
+    else:
+        duration_slider, duration_entry, _screen = None, None, None
+    duration_panel = _screen
+    return duration_slider, duration_entry, duration_panel
+
+@app.cell
+def _(active_model, numeric_specs, numeric_controls, get_bpm, set_bpm):
+    if active_model is not None:
+        bpm_slider, bpm_entry, _screen = numeric_controls(numeric_specs['bpm'], get_bpm, set_bpm)
+    else:
+        bpm_slider, bpm_entry, _screen = None, None, None
+    bpm_panel = _screen
+    return bpm_slider, bpm_entry, bpm_panel
+
+@app.cell
+def _(active_model, numeric_specs, numeric_controls, get_steps, set_steps):
+    if active_model is not None:
+        steps_slider, steps_entry, _screen = numeric_controls(numeric_specs['steps'], get_steps, set_steps)
+    else:
+        steps_slider, steps_entry, _screen = None, None, None
+    steps_panel = _screen
+    return steps_slider, steps_entry, steps_panel
+
+@app.cell
+def _(active_model, numeric_specs, numeric_controls, get_cfg, set_cfg):
+    if active_model is not None and not active_model.endswith('turbo'):
+        cfg_slider, cfg_entry, _screen = numeric_controls(numeric_specs['cfg'], get_cfg, set_cfg)
+    else:
+        cfg_slider, cfg_entry, _screen = None, None, None
+    cfg_panel = _screen
+    return cfg_slider, cfg_entry, cfg_panel
+
+@app.cell
+def _(active_model, numeric_specs, numeric_controls, get_lm_cfg, set_lm_cfg):
+    if active_model is not None:
+        lm_cfg_slider, lm_cfg_entry, _screen = numeric_controls(numeric_specs['lm_cfg'], get_lm_cfg, set_lm_cfg)
+    else:
+        lm_cfg_slider, lm_cfg_entry, _screen = None, None, None
+    lm_cfg_panel = _screen
+    return lm_cfg_slider, lm_cfg_entry, lm_cfg_panel
+
+@app.cell
+def _(active_model, numeric_specs, numeric_controls, get_temperature, set_temperature):
+    if active_model is not None:
+        temperature_slider, temperature_entry, _screen = numeric_controls(numeric_specs['temperature'], get_temperature, set_temperature)
+    else:
+        temperature_slider, temperature_entry, _screen = None, None, None
+    temperature_panel = _screen
+    return temperature_slider, temperature_entry, temperature_panel
+
+@app.cell
+def _(active_model, numeric_specs, numeric_controls, get_top_p, set_top_p):
+    if active_model is not None:
+        top_p_slider, top_p_entry, _screen = numeric_controls(numeric_specs['top_p'], get_top_p, set_top_p)
+    else:
+        top_p_slider, top_p_entry, _screen = None, None, None
+    top_p_panel = _screen
+    return top_p_slider, top_p_entry, top_p_panel
+
+@app.cell
+def _(active_model, numeric_specs, numeric_controls, get_top_k, set_top_k):
+    if active_model is not None:
+        top_k_slider, top_k_entry, _screen = numeric_controls(numeric_specs['top_k'], get_top_k, set_top_k)
+    else:
+        top_k_slider, top_k_entry, _screen = None, None, None
+    top_k_panel = _screen
+    return top_k_slider, top_k_entry, top_k_panel
+
+@app.cell
+def _(mo, active_model, help_icon):
+    if active_model is None:
+        advanced_inputs = None
+    else:
+        _tips = {
+            'negative': 'LM CFG가 1보다 클 때 제외하도록 유도할 요소. 보컬이나 소음을 반드시 제거하는 것은 아닙니다.',
+            'thinking': '음악 의미 코드를 추론합니다. 꺼도 메타데이터 보완에 LM이 사용될 수 있습니다.',
+            'caption': '프롬프트의 음악 설명을 자동 보완합니다.',
+            'metas': 'BPM 등 음악 속성을 추론합니다. BPM 자동 설정에는 필요합니다.',
+            'language': '보컬 언어 관련 정보를 추론합니다.',
+            'constrained': '언어 모델 출력 형식을 제한합니다.'}
+        _template = '<div>' + '<br>'.join('{' + k + '} ' + help_icon(v).text for k,v in _tips.items()) + '</div>'
+        advanced_inputs = mo.Html(_template).batch(
+            negative=mo.ui.text_area(value='NO USER INPUT', label='LM 제외 프롬프트', rows=2, full_width=True),
+            thinking=mo.ui.checkbox(value=True, label='Thinking · 음악 의미 코드 추론'),
+            caption=mo.ui.checkbox(value=True, label='프롬프트 자동 개선'),
+            metas=mo.ui.checkbox(value=True, label='음악 메타데이터 추론'),
+            language=mo.ui.checkbox(value=True, label='보컬 언어 감지'),
+            constrained=mo.ui.checkbox(value=True, label='구조화된 출력 제약'))
+    advanced_panel = advanced_inputs
+    return advanced_inputs, advanced_panel
+
+@app.cell
+def _(mo, active_model, numeric_specs, set_duration, set_bpm, set_steps, set_cfg, set_lm_cfg, set_temperature, set_top_p, set_top_k):
+    def _reset(n):
+        set_duration((numeric_specs['duration'][3], ''))
+        set_bpm((numeric_specs['bpm'][3], ''))
+        set_steps((numeric_specs['steps'][3], ''))
+        set_cfg((numeric_specs['cfg'][3], ''))
+        set_lm_cfg((numeric_specs['lm_cfg'][3], ''))
+        set_temperature((numeric_specs['temperature'][3], ''))
+        set_top_p((numeric_specs['top_p'][3], ''))
+        set_top_k((numeric_specs['top_k'][3], ''))
+        return n+1
+    if active_model is None:
+        generate, reset_numeric, fast_preset, bgm_preset, _screen = None, None, None, None, None
+    else:
+        reset_numeric = mo.ui.button(value=0, on_click=_reset, label='숫자 설정 기본값 복원')
+        generate = mo.ui.button(value=0,on_click=lambda n:n+1,label='음악 생성',kind='success',full_width=True)
+        def _preset_fast(n):
+            _reset(n)
+            set_duration((60, ''))
+            set_steps((8 if active_model.endswith('turbo') else 30, ''))
+            return n+1
+        def _preset_bgm(n):
+            _reset(n)
+            set_duration((120, ''))
+            set_bpm((110, ''))
+            return n+1
+        fast_preset = mo.ui.button(value=0,on_click=_preset_fast,label='빠른 테스트')
+        bgm_preset = mo.ui.button(value=0,on_click=_preset_bgm,label='예능 BGM')
+        _screen = mo.vstack([mo.hstack([reset_numeric, fast_preset, bgm_preset]), generate])
+    action_panel = _screen
+    return generate, reset_numeric, fast_preset, bgm_preset, action_panel
+
+@app.cell
+def _():
+    def collect_settings(active_model, inputs, text_inputs, get_duration, get_bpm, get_steps, get_cfg, get_lm_cfg, get_temperature, get_top_p, get_top_k, advanced_inputs):
+        _s = dict(inputs.value, **text_inputs.value)
+        _s['count'] = int(_s['count'])
+        _s['repeats'] = int(_s['repeats'])
+        _s['instrumental'] = _s.pop('mode') == '연주곡'
+        _s['lyrics'] = '[Instrumental]' if _s['instrumental'] else _s['lyrics'].strip()
+        if not _s['lyrics']:
+            raise ValueError('보컬 모드에서는 가사를 입력하세요.')
+        _seed = _s['seed'].strip()
+        _s['seed'] = int(_seed) if _seed else None
+        if _s['seed'] is not None and not 0 <= _s['seed'] <= 2147483647 - _s['count']*_s['repeats'] + 1:
+            raise ValueError('시드는 0 이상의 정수이며 전체 배치 범위가 2147483647 이하여야 합니다.')
+        _s['duration'] = int(get_duration()[0])
+        _s['bpm'] = None if _s.pop('auto_bpm') else int(get_bpm()[0])
+        _s['inference_steps'] = int(get_steps()[0])
+        _s['cfg'] = float(get_cfg()[0])
+        _s['guidance_scale'] = 1.0 if active_model.endswith('turbo') else _s['cfg']
+        _advanced = dict(advanced_inputs.value)
+        _s.update(lm_cfg_scale=float(get_lm_cfg()[0]), lm_temperature=float(get_temperature()[0]),
+                  lm_top_p=float(get_top_p()[0]), lm_top_k=int(get_top_k()[0]),
+                  lm_negative_prompt=_advanced['negative'].strip() or 'NO USER INPUT',
+                  thinking=bool(_advanced['thinking']), use_cot_caption=bool(_advanced['caption']),
+                  use_cot_metas=bool(_advanced['metas']), use_cot_language=bool(_advanced['language']),
+                  use_constrained_decoding=bool(_advanced['constrained']))
+        if not _s['prompt'].strip():
+            raise ValueError('음악 설명을 입력하세요.')
+        if _s['bpm'] is None and not _s['use_cot_metas']:
+            raise ValueError('BPM 자동 설정에는 메타데이터 추론을 켜야 합니다.')
+        return _s
+    return (collect_settings,)
+
+@app.cell
+def _(mo, manager):
+    def studio_card(title, items, description=""):
+        _head = [mo.md(f"**{title}**")]
+        if description:
+            _head.append(mo.md(description))
+        compact=manager.preferences['density']=='간결'
+        color={'기본':'128,128,128','블루':'100,149,201','민트':'70,168,139','보라':'150,110,200'}[manager.preferences['accent']]
+        return mo.vstack(_head + [x for x in items if x is not None], gap=.35 if compact else .55).style({'padding':'9px' if compact else '14px','border':f'1px solid rgba({color},.32)','border-radius':'12px','background':f'rgba({color},.065)','min-width':'0'})
+    return (studio_card,)
+
+@app.cell
+def _(mo, active_model):
+    workspace = mo.ui.radio(['음악 생성','음악 편집','라이브러리','설정'], value='음악 생성', label='작업 공간') if active_model else None
+    return (workspace,)
+
+@app.cell
+def _(mo, active_model):
+    get_page, set_page = mo.state('기본 설정', allow_self_loops=True)
+    return get_page, set_page
+
+@app.cell
+def _(mo, studio_card, get_page, set_page, inputs, text_inputs, duration_panel, bpm_panel, steps_panel, cfg_panel, lm_cfg_panel, temperature_panel, top_p_panel, top_k_panel, advanced_panel, action_panel, active_model, advanced_inputs, collect_settings, get_duration, get_bpm, get_steps, get_cfg, get_lm_cfg, get_temperature, get_top_p, get_top_k):
+    _screen = None
+    if active_model is not None:
+        _names = ['기본 설정','고급 설정','생성 확인']
+        _page = get_page()
+        _index = _names.index(_page)
+        _total = int(inputs.value['count'])*int(inputs.value['repeats'])
+        _basic = mo.vstack([
+            mo.hstack([studio_card('음악 설명과 가사',[text_inputs],'만들고 싶은 분위기, 장르, 악기와 보컬을 입력하세요.'), studio_card('길이 · 템포 · 추론',[duration_panel,bpm_panel,steps_panel])],widths=[7,3],align='start',gap=.75),
+            studio_card('출력 설정',[inputs,mo.md(f'**총 {_total}곡** · 한 번에 {inputs.value["count"]}곡 × {inputs.value["repeats"]}회')])],gap=.7)
+        _advanced = mo.hstack([studio_card('추론 설정',[p for p in [cfg_panel,lm_cfg_panel,temperature_panel,top_p_panel,top_k_panel] if p is not None]),studio_card('언어 모델 설정',[advanced_panel])],widths=[1,1],align='start',gap=.75)
+        try:
+            _settings = collect_settings(active_model, inputs, text_inputs, get_duration, get_bpm, get_steps, get_cfg, get_lm_cfg, get_temperature, get_top_p, get_top_k, advanced_inputs)
+            _summary = mo.md(f'**{"연주곡" if _settings["instrumental"] else "가사·보컬"} · {_settings["duration"]}초 · BPM {_settings["bpm"] if _settings["bpm"] is not None else "자동"}**  \n**{_settings["count"]}곡 × {_settings["repeats"]}회 = {_total}곡** · {_settings["format"]} · Drive {"ON" if _settings["save"] else "OFF"}  \n시드: {_settings["seed"] if _settings["seed"] is not None else "무작위"} · 추론 {_settings["inference_steps"]}단계')
+            _confirm = studio_card('생성 요청 확인',[_summary, mo.plain_text(_settings['prompt']), action_panel],'설정이 맞는지 확인하고 음악 생성을 시작하세요.')
+        except Exception as _error:
+            _confirm = mo.md(f'설정을 확인하세요: {_error}').callout(kind='warn')
+        def _tab_changed(value):
+            if value in _names and value != get_page():
+                set_page(value)
+        studio_tabs = mo.ui.tabs(dict(zip(_names, [_basic, _advanced, _confirm])), value=_page, lazy=False, on_change=_tab_changed)
+        def _move(delta):
+            def change(n):
+                index = _names.index(get_page())
+                target = _names[max(0, min(len(_names)-1, index+delta))]
+                if target != get_page():
+                    set_page(target)
+                return n+1
+            return change
+        prev_page = mo.ui.button(value=0, on_click=_move(-1), label='〈 이전', disabled=_index==0)
+        next_page = mo.ui.button(value=0, on_click=_move(1), label='다음 〉', disabled=_index==2)
+        _screen = mo.vstack([mo.md('## 음악 생성'),mo.md('기본 설정 → 고급 설정 → 생성 확인'),studio_tabs, mo.hstack([prev_page,mo.md(f'**{_index+1} / 3**'),next_page], justify='space-between',align='center')], gap=0.5)
+    else:
+        studio_tabs, prev_page, next_page = None, None, None
+    generation_panel = _screen
+    return studio_tabs, prev_page, next_page, generation_panel
+
+@app.cell
+def _(mo, active_model):
+    get_sources, set_sources = mo.state((None,None,''))
+    if active_model:
+        source_a_upload = mo.ui.file(filetypes=['.wav','.flac','.mp3','.ogg','.m4a','.aac'], label='음원 A 업로드')
+        source_b_upload = mo.ui.file(filetypes=['.wav','.flac','.mp3','.ogg','.m4a','.aac'], label='음원 B 업로드')
+        source_a_ref = mo.md('{path} {recent}').batch(path=mo.ui.text(label='Drive 음원 A 경로',placeholder='MusicAI/outputs/파일.wav'), recent=mo.ui.text(label='최근 결과 번호 A',value='1'))
+        source_b_ref = mo.md('{path} {recent}').batch(path=mo.ui.text(label='Drive 음원 B 경로',placeholder='MusicAI/outputs/파일.wav'), recent=mo.ui.text(label='최근 결과 번호 B',value=''))
+        load_a = mo.ui.button(value=0,on_click=lambda n:n+1,label='A 불러오기',kind='success')
+        load_b = mo.ui.button(value=0,on_click=lambda n:n+1,label='B 불러오기')
+        clear_b = mo.ui.button(value=0,on_click=lambda n:n+1,label='B 제거')
+        clear_a = mo.ui.button(value=0,on_click=lambda n:n+1,label='A 제거')
+    else:
+        source_a_upload,source_b_upload,source_a_ref,source_b_ref,load_a,load_b,clear_b,clear_a = (None,)*8
+    return get_sources,set_sources,source_a_upload,source_b_upload,source_a_ref,source_b_ref,load_a,load_b,clear_b,clear_a
+
+@app.cell
+def _(fs, manager, active_model, load_a, load_b, clear_b, clear_a, source_a_upload, source_b_upload, source_a_ref, source_b_ref, get_sources, set_sources):
+    if active_model and load_a is not None:
+        _tokens = (id(load_a),load_a.value,load_b.value,clear_b.value,clear_a.value)
+        _previous = manager.last_edit_load
+        manager.last_edit_load = _tokens
+        if _previous is None or _previous[0]!=_tokens[0]: _previous=(_tokens[0],0,0,0,0)
+        if _previous!=_tokens:
+            _a,_b,_msg=get_sources()
+            try:
+                if _tokens[1]!=_previous[1] and _tokens[1]:
+                    _a=manager.load_edit_source(fs,source_a_upload.value,source_a_ref.value['path'],source_a_ref.value['recent'] or '0')
+                if _tokens[2]!=_previous[2] and _tokens[2]:
+                    _b=manager.load_edit_source(fs,source_b_upload.value,source_b_ref.value['path'],source_b_ref.value['recent'] or '0')
+                if _tokens[3]!=_previous[3] and _tokens[3]: _b=None
+                if _tokens[4]!=_previous[4] and _tokens[4]: _a=None
+                set_sources((_a,_b,''))
+            except Exception as _error:
+                set_sources((_a,_b,str(_error)))
+    return
+
+@app.cell
+def _():
+    def timeline_selection(duration, start, end):
+        import math
+        start,end=float(start),float(end)
+        if not all(map(math.isfinite,(duration,start,end))) or not 0<=start<end<=duration:
+            raise ValueError('0 ≤ 시작 < 끝 ≤ 전체 길이여야 합니다.')
+        # Keep exact track endpoint; otherwise snap to 0.01 s.
+        start=round(start,2) if start!=duration else duration
+        end=round(end,2) if end!=duration else duration
+        end=min(duration,end)
+        if start>=end: raise ValueError('선택 구간은 0.01초 단위에서 유효해야 합니다.')
+        return (start,end)
+    def timeline_move(duration, selection, delta):
+        length=selection[1]-selection[0]
+        start=max(0,min(duration-length,selection[0]+delta))
+        return timeline_selection(duration,start,min(duration,start+length))
+    return timeline_selection,timeline_move
+
+@app.cell
+def _(mo):
+    get_timeline,set_timeline=mo.state((None,None,''),allow_self_loops=True)
+    return get_timeline,set_timeline
+
+@app.cell
+def _(mo, active_model, get_sources, manager, get_timeline, set_timeline, timeline_selection, timeline_move):
+    _a,_b,_msg=get_sources()
+    edit_range,timeline_controls,timeline_start,timeline_end,timeline_apply,timeline_all,timeline_first,timeline_last,timeline_back,timeline_forward=(None,)*10
+    if active_model and _a:
+        _max=float(_a['duration']); _path=_a['path']
+        _key,_saved,_warn=get_timeline()
+        if _key!=_path or _saved is None:
+            _initial=(0,min(_max,30));_warn=''
+        else: _initial=_saved
+        _steps=sorted(set([i/10 for i in range(int(_max*10)+1)]+[_max,*_initial]))
+        def _apply(value):
+            try:
+                selected=timeline_selection(_max,*value)
+                if get_timeline()!=(_path,selected,''): set_timeline((_path,selected,''))
+            except Exception as exc: set_timeline((_path,_initial,str(exc)))
+        edit_range=mo.ui.range_slider(steps=_steps,value=list(_initial),label='선택 구간 (초)',show_value=True,full_width=True,debounce=True,on_change=_apply)
+        timeline_start=mo.ui.text(value=f'{_initial[0]:.6f}'.rstrip('0').rstrip('.'),label='시작 (초)',debounce=True)
+        timeline_end=mo.ui.text(value=f'{_initial[1]:.6f}'.rstrip('0').rstrip('.'),label='끝 (초)',debounce=True)
+        def _exact(n):
+            _apply((timeline_start.value,timeline_end.value));return n+1
+        def _preset(kind):
+            def _click(n):
+                current=edit_range.value
+                if kind=='전체': value=(0,_max)
+                elif kind=='앞 10초': value=(0,min(10,_max))
+                elif kind=='뒤 10초': value=(max(0,_max-10),_max)
+                else: value=timeline_move(_max,current,-5 if kind=='−5초' else 5)
+                _apply(value);return n+1
+            return _click
+        timeline_apply=mo.ui.button(value=0,on_click=_exact,label='구간 적용')
+        timeline_all,timeline_first,timeline_last,timeline_back,timeline_forward=[mo.ui.button(value=0,on_click=_preset(k),label=k) for k in ('전체','앞 10초','뒤 10초','−5초','+5초')]
+        _items=[mo.hstack([timeline_start,timeline_end,timeline_apply],align='end'),mo.hstack([timeline_all,timeline_first,timeline_last,timeline_back,timeline_forward],gap=.3)]
+        if _warn: _items.append(mo.plain_text(_warn).callout(kind='warn'))
+        timeline_controls=mo.vstack(_items,gap=.3)
+    return edit_range,timeline_controls,timeline_start,timeline_end,timeline_apply,timeline_all,timeline_first,timeline_last,timeline_back,timeline_forward
+
+@app.cell
+def _(mo, active_model):
+    edit_ops = {'구간 재생성 (AI)':'repaint','뒤에 연장 (AI)':'extend_end','앞에 연장 (AI)':'extend_start','두 곡 AI 연결':'bridge','커버·스타일 변경 (AI)':'cover','두 곡 부드럽게 연결 (CPU)':'crossfade','선택 구간 추출 (CPU)':'trim','선택 구간 반복 (CPU)':'loop','선택 구간 페이드 (CPU)':'fade','선택 구간 음량 정규화 (CPU)':'normalize'}
+    edit_choice = mo.ui.dropdown(options=edit_ops,value='구간 재생성 (AI)',label='하고 싶은 작업',full_width=True) if active_model else None
+    return edit_ops, edit_choice
+
+@app.cell
+def _(mo, active_model, registry, edit_choice, manager):
+    edit_inputs,edit_run = None,None
+    if active_model:
+        _op=edit_choice.value
+        _ai=_op in ('repaint','extend_end','extend_start','bridge','cover')
+        _fields={}
+        if _ai:
+            _fields.update(prompt=mo.ui.text_area(value='Continue the musical style naturally, preserve rhythm, timbre and mood, smooth transitions.',label='어떻게 바꿀까요? (AI 음악 설명)',rows=3,full_width=True),lyrics=mo.ui.text_area(value='',label='가사 (공란 = 연주곡)',rows=2,full_width=True))
+        if _op in ('extend_end','extend_start','bridge','crossfade','loop','fade'):
+            _label={'crossfade':'겹쳐 연결할 시간 (초)','loop':'반복 사이 겹치는 시간 (초)','fade':'양쪽 페이드 길이 (초)'}.get(_op,'새로 생성할 길이 (초)')
+            _fields['seconds']=mo.ui.text(value='0.5' if not _ai else '10',label=_label,debounce=True)
+        if _op=='loop': _fields['loops']=mo.ui.dropdown(options=[str(i) for i in range(2,21)],value='3',label='반복 횟수')
+        if _op=='cover': _fields['strength']=mo.ui.slider(0,1,step=.05,value=.8,show_value=True,label='원본 반영 강도')
+        if _ai:
+            _fields['steps']=mo.ui.slider(1,registry[active_model]['max_steps'],value=registry[active_model]['steps'],show_value=True,label='AI 추론 단계')
+            if not active_model.endswith('turbo'): _fields['cfg']=mo.ui.slider(1,15,step=.1,value=7,show_value=True,label='음악 조건 반영 강도 (DiT CFG)')
+            _fields['count']=mo.ui.dropdown(options=['1','2','4'],value='1',label='AI 후보 수')
+            _fields['seed']=mo.ui.text(value='',label='고정 시드 (공란 = 무작위)',debounce=True)
+        _fields['save']=mo.ui.checkbox(value=manager.preferences['auto_save'],label='Drive 자동 저장 (WAV)')
+        edit_inputs=mo.md('\n\n'.join('{'+k+'}' for k in _fields)).batch(**_fields)
+        edit_run=mo.ui.button(value=0,on_click=lambda n:n+1,label='편집 실행 · 새 음원 만들기',kind='success',full_width=True)
+    return edit_inputs,edit_run
+
+@app.cell
+def _():
+    def edit_values(op, values):
+        # Hidden options get harmless defaults; keep the original engine's request schema.
+        return dict({'prompt':'','lyrics':'','seconds':'0','loops':'3','strength':.8,'steps':8,'cfg':7,'count':'1','seed':'','save':True},**values,op=op)
+    def edit_output_seconds(settings, sources):
+        a,b,_=sources; op=settings['edit_op']; d=a['duration']; n=settings['edit_seconds']; span=settings['edit_end']-settings['edit_start']
+        if op in ('extend_end','extend_start'): return d+n
+        if op=='bridge': return d+n+b['duration']
+        if op=='crossfade': return d+b['duration']-n
+        if op=='loop': return span*settings['loop_repeats']-n*(settings['loop_repeats']-1)
+        if op in ('trim','fade','normalize'): return span
+        return d
+    return edit_values, edit_output_seconds
+
+@app.cell
+def _(mo, active_model):
+    segment_play = mo.ui.button(value=0,on_click=lambda n:n+1,label='선택 구간 미리듣기 준비') if active_model else None
+    return (segment_play,)
+
+@app.cell
+def _(manager, segment_play, edit_range, get_sources):
+    segment_audio,segment_error=None,''
+    _a,_b,_msg=get_sources()
+    if segment_play is not None and edit_range is not None and _a:
+        _key=(_a['path'],tuple(edit_range.value))
+        _token=(id(segment_play),segment_play.value)
+        if segment_play.value and getattr(manager,'last_segment_play',None)!=_token:
+            manager.last_segment_play=_token
+            manager.segment_cache=(_key,None,'')
+            try:
+                if manager.gen_thread is not None and manager.gen_thread.is_alive(): raise RuntimeError('작업 완료 후 구간을 미리듣기 하세요.')
+                import uuid as _uuid
+                _clip=manager.audio_op('segment_preview',src=_a['path'],start=_key[1][0],end=_key[1][1],out=str(manager.root/'previews'/_uuid.uuid4().hex))
+                manager.segment_cache=(_key,_clip,'')
+            except Exception as _error:
+                manager.segment_cache=(_key,None,str(_error))
+        _cached=getattr(manager,'segment_cache',None)
+        if _cached and _cached[0]==_key:
+            segment_audio,segment_error=_cached[1:]
+    return segment_audio,segment_error
+
+@app.cell
+def _(mo):
+    from html import escape as _escape
+    def waveform_panel(source, selected=None, focus=False):
+        duration=source['duration']; peaks=source['peaks']; width=960
+        offset=0.; total=duration
+        if focus and selected and selected[1]>selected[0]:
+            import math
+            bucket=duration/len(peaks)
+            margin=max(bucket,(selected[1]-selected[0])*.15)
+            lo=max(0,int(math.floor((selected[0]-margin)/bucket)))
+            hi=min(len(peaks),max(lo+1,int(math.ceil((selected[1]+margin)/bucket))))
+            peaks=peaks[lo:hi];offset=lo*bucket;total=(hi-lo)*bucket
+        bars=''.join(f'<rect x="{i*width/len(peaks):.2f}" y="{45-40*min(1,p):.2f}" width="{max(1, width/len(peaks)*.7):.2f}" height="{max(1,80*min(1,p)):.2f}" rx="1" fill="currentColor" opacity=".65"/>' for i,p in enumerate(peaks))
+        highlight='' if selected is None else f'<rect x="{(selected[0]-offset)/total*width:.2f}" y="0" width="{(selected[1]-selected[0])/total*width:.2f}" height="90" fill="#5995ed" opacity=".27"/><path d="M{(selected[0]-offset)/total*width:.2f} 0V90 M{(selected[1]-offset)/total*width:.2f} 0V90" stroke="#5995ed" stroke-width="2"/>'
+        ticks=''.join(f'<text x="{i*width/4}" y="109" text-anchor="{"start" if i==0 else "end" if i==4 else "middle"}" font-size="11" fill="currentColor">{offset+total*i/4:.1f}s</text>' for i in range(5))
+        return mo.Html(f'<div style="padding:10px;border:1px solid rgba(128,128,128,.28);border-radius:10px"><div style="display:flex;justify-content:space-between;gap:10px;font-size:12px;margin-bottom:6px"><b>{_escape(source["name"])}</b><span>{duration:.2f}s · 48kHz stereo</span></div><svg viewBox="0 0 960 116" style="width:100%;color:#6495c9;background:rgba(100,149,201,.06);border-radius:6px" role="img" aria-label="음원 파형">{highlight}{bars}<line x1="0" y1="45" x2="960" y2="45" stroke="currentColor" opacity=".3"/>{ticks}</svg></div>')
+    return (waveform_panel,)
+
+@app.cell
+def _(mo, active_model, get_sources, source_a_upload, source_b_upload, source_a_ref, source_b_ref, load_a, load_b, clear_b, clear_a, edit_range, edit_inputs, edit_run, waveform_panel, edit_choice, edit_values, edit_output_seconds, collect_edit, studio_card, segment_play, segment_audio, segment_error, timeline_controls):
+    editor_panel=None
+    if active_model:
+        _a,_b,_msg=get_sources(); _op=edit_choice.value
+        _need_b=_op in ('bridge','crossfade')
+        _need_range=_op in ('repaint','trim','loop','fade','normalize')
+        _tips={'repaint':'선택 구간만 AI로 다시 만들고 나머지는 유지합니다.','extend_end':'A의 끝에 새 음악을 추가합니다.','extend_start':'A의 앞에 새 음악을 추가합니다.','bridge':'A와 B 사이에 AI로 연결 구간을 만듭니다.','cover':'A 전체를 다른 스타일로 다시 생성합니다.','crossfade':'두 음원이 겹치는 부분을 부드럽게 연결합니다.','trim':'선택 구간만 새로운 음원으로 추출합니다.','loop':'선택 구간을 여러 번 반복합니다.','fade':'선택 구간만 추출하여 양쪽 음량을 서서히 조절합니다.','normalize':'선택 구간만 추출하여 최대 음량을 -1 dBFS로 맞춥니다.'}
+        _items=[mo.md('## 음악 편집'),studio_card('1 · 편집 작업 선택',[edit_choice,mo.md(_tips[_op])],'AI 편집은 모델을 사용하고 CPU 편집은 기존 음원을 가공합니다.')]
+        _source_a=[mo.plain_text(_a['name']) if _a else mo.md('아직 불러온 음원이 없습니다.'),mo.md('라이브러리 또는 작업 결과에서 A로 보내거나 아래에서 파일을 불러오세요.'),mo.accordion({'직접 파일 불러오기 / 경로·최근 번호':mo.vstack([source_a_upload,source_a_ref,load_a])})]
+        if _a: _source_a.append(clear_a)
+        _items.append(studio_card('2 · 원본 A',_source_a,'직접 불러오기는 업로드 → Drive 경로 → 최근 결과 번호 순으로 적용합니다.'))
+        if _need_b:
+            _source_b=[mo.plain_text(_b['name']) if _b else mo.md('이 작업에는 두 번째 음원 B가 필요합니다.'),mo.accordion({'직접 파일 불러오기 / 경로·최근 번호':mo.vstack([source_b_upload,source_b_ref,load_b])})]
+            if _b: _source_b.extend([clear_b,waveform_panel(_b),mo.audio(src=_b['preview'])])
+            _items.append(studio_card('연결용 B',_source_b,'라이브러리나 결과에서 B로 보낼 수도 있습니다.'))
+        if _msg: _items.append(mo.plain_text(_msg).callout(kind='warn'))
+        if _a and edit_range is not None:
+            _selection=edit_range.value
+            _timeline=[waveform_panel(_a,_selection if _need_range else None),mo.md('전체 음원 재생 · 탐색 가능'),mo.audio(src=_a['preview'])]
+            if _need_range:
+                _timeline.extend([edit_range,timeline_controls,mo.md(f'선택: **{_selection[0]:.2f} – {_selection[1]:.2f}초** · 길이 {_selection[1]-_selection[0]:.2f}초'),mo.accordion({'선택 구간 확대 (기존 파형 샘플)':waveform_panel(_a,_selection,focus=True)}),segment_play])
+                if segment_error: _timeline.append(mo.plain_text(segment_error).callout(kind='warn'))
+                if segment_audio: _timeline.extend([mo.md('선택 구간 재생'),mo.audio(src=segment_audio['preview'])])
+            else: _timeline.append(mo.md('이 작업은 전체 음원을 사용합니다.'))
+            _items.append(studio_card('3 · 타임라인',_timeline,'파형은 구간 슬라이더에 따라 강조됩니다. 재생용 음원은 24kHz 모노이며 실제 편집 원본은 별도입니다.'))
+            _options=[edit_inputs]
+            try:
+                _s=collect_edit(active_model,(_a,_b,_msg),_selection,edit_values(_op,edit_inputs.value))
+                _length=edit_output_seconds(_s,(_a,_b,_msg))
+                if not 0<_length<=600: raise ValueError('예상 결과 길이는 0초 초과, 600초 이하여야 합니다.')
+                if not _s['cpu_edit'] and _length<10: raise ValueError('AI 편집 결과는 10초 이상이어야 합니다.')
+                _options.extend([mo.md(f'예상 결과 길이: **{_length:.2f}초** · {_s["count"]}개 후보 · 원본 유지'),edit_run])
+            except Exception as _error: _options.append(mo.plain_text(str(_error)).callout(kind='warn'))
+            _items.append(studio_card('4 · 옵션 및 실행',_options,'실행하면 새 음원이 생성됩니다. 원본은 덮어쓰지 않습니다.'))
+        editor_panel=mo.vstack(_items,gap=.7)
+    return (editor_panel,)
+
+@app.cell
+def _(mo, active_model):
+    library_scan = mo.ui.button(value=0,on_click=lambda n:n+1,label='Drive 음원 목록 새로고침') if active_model else None
+    library_search = mo.ui.text(value='',label='파일명 · 태그 · 메모 검색',debounce=True,full_width=True) if active_model else None
+    library_filters=mo.md('{format} {sort} {favorite}').batch(format=mo.ui.dropdown(['전체','wav','flac','mp3','ogg','m4a','aac'],value='전체',label='형식'),sort=mo.ui.dropdown(['이름 오름차순','이름 내림차순','즐겨찾기 우선'],value='이름 오름차순',label='정렬'),favorite=mo.ui.checkbox(value=False,label='즐겨찾기만')) if active_model else None
+    return library_scan, library_search, library_filters
+
+@app.cell
+def _(fs, manager, library_scan, get_generation, result_save_status):
+    library_entries, library_error,library_catalog = [], '', {}
+    if library_scan is not None and (library_scan.value or result_save_status.startswith('저장 완료:') or getattr(manager,'library_scanned',False)):
+        if get_generation()[0]=='running' or (manager.gen_thread is not None and manager.gen_thread.is_alive()):
+            library_entries,library_catalog=getattr(manager,'last_library_listing',([],{}))
+            library_error='작업 완료 후 목록을 갱신하세요.'
+        else:
+            try:
+                if hasattr(fs,'invalidate_cache'): fs.invalidate_cache('MusicAI/outputs')
+                if fs.exists('MusicAI/outputs'):
+                    library_entries=sorted({str(p) for p in fs.ls('MusicAI/outputs',detail=False) if manager.valid_library_path(str(p))})
+                try: library_catalog=manager.load_catalog(fs)
+                except Exception as exc: library_error='분류 정보 읽기 실패: '+str(exc)
+                manager.catalog_drafts={}
+                manager.last_library_listing=(library_entries,library_catalog)
+                manager.library_scanned=True
+            except Exception as exc:
+                library_entries,library_catalog=getattr(manager,'last_library_listing',([],{}))
+                library_error=str(exc)
+    return library_entries, library_error, library_catalog
+
+@app.cell
+def _():
+    def filter_library(entries,catalog,query,values):
+        from pathlib import PurePosixPath
+        query=query.strip().casefold()
+        def label(p): return catalog.get(p,{})
+        result=[p for p in entries if query in ' '.join((PurePosixPath(p).name,label(p).get('tags',''),label(p).get('note',''))).casefold() and (values['format']=='전체' or PurePosixPath(p).suffix.lower()=='.'+values['format']) and (not values['favorite'] or label(p).get('favorite',False))]
+        result.sort(key=lambda p:(p.casefold(),p),reverse=values['sort']=='이름 내림차순')
+        if values['sort']=='즐겨찾기 우선': result.sort(key=lambda p:not label(p).get('favorite',False))
+        return result
+    return (filter_library,)
+
+@app.cell
+def _(mo, library_entries, library_search, library_filters, library_catalog, filter_library):
+    library_matches=filter_library(library_entries,library_catalog,library_search.value,library_filters.value) if library_search is not None else []
+    _pages={f'{i//50+1} · {i+1}–{min(i+50,len(library_matches))}곡':str(i) for i in range(0,len(library_matches),50)}
+    library_page=mo.ui.dropdown(options=_pages,value=next(iter(_pages)),label='목록 페이지') if _pages else None
+    return library_matches,library_page
+
+@app.cell
+def _(mo, library_matches, library_page, library_catalog):
+    _offset=int(library_page.value) if library_page is not None else 0
+    _options = {f'{i+_offset+1:03d} · '+('★ ' if library_catalog.get(p,{}).get('favorite') else '')+p.rsplit('/',1)[-1]:p for i,p in enumerate(library_matches[_offset:_offset+50])}
+    library_pick = mo.ui.dropdown(options=_options,value=next(iter(_options)),label='Drive 음원',full_width=True) if _options else None
+    library_preview = mo.ui.button(value=0,on_click=lambda n:n+1,label='미리듣기 준비') if _options else None
+    library_load = mo.ui.button(value=0,on_click=lambda n:n+1,label='편집 A로 보내기',kind='success') if _options else None
+    library_load_b = mo.ui.button(value=0,on_click=lambda n:n+1,label='편집 B로 보내기') if _options else None
+    return library_pick, library_preview, library_load, library_load_b
+
+@app.cell
+def _(fs, manager, library_scan, library_pick, library_preview, library_load, library_load_b, get_sources, set_sources):
+    library_load_status,library_audio='',None
+    if library_pick is not None:
+        _key=(id(library_scan),library_scan.value,library_pick.value)
+        _token=(id(library_preview),library_preview.value,library_load.value,library_load_b.value)
+        _previous=getattr(manager,'last_library_action',None)
+        manager.last_library_action=_token
+        if _previous is None or _previous[0]!=_token[0]: _previous=(_token[0],0,0,0)
+        if _previous!=_token:
+            try:
+                if manager.gen_thread is not None and manager.gen_thread.is_alive(): raise RuntimeError('생성 및 저장 완료 후 불러오세요.')
+                _cached=getattr(manager,'library_cache',None)
+                if _cached and _cached[0]==_key:
+                    _source=_cached[1]
+                else:
+                    _source=manager.load_edit_source(fs, [], library_pick.value, '0')
+                    manager.library_cache=(_key,_source)
+                _a,_b,_msg=get_sources()
+                if _token[2]!=_previous[2]:
+                    set_sources((_source,_b,'')); _message='원본 A 지정 완료 · 음악 편집 메뉴로 이동하세요.'
+                elif _token[3]!=_previous[3]:
+                    set_sources((_a,_source,'')); _message='원본 B 지정 완료 · 음악 편집 메뉴로 이동하세요.'
+                else: _message='미리듣기 준비 완료 · 원본 A/B는 변경하지 않았습니다.'
+                manager.library_message=(_key,_message)
+            except Exception as _error:
+                manager.library_message=(_key,'불러오기 실패: '+str(_error))
+        _cached=getattr(manager,'library_cache',None)
+        if _cached and _cached[0]==_key: library_audio=_cached[1]
+        _message=getattr(manager,'library_message',None)
+        if _message and _message[0]==_key: library_load_status=_message[1]
+    return library_load_status,library_audio
+
+@app.cell
+def _(mo, library_pick, library_catalog, manager):
+    library_labels,library_label_save,library_info_button=None,None,None
+    if library_pick is not None:
+        _entry=getattr(manager,'catalog_drafts',{}).get(library_pick.value,library_catalog.get(library_pick.value,{}))
+        library_labels=mo.md('{favorite}\n{tags}\n{note}').batch(favorite=mo.ui.checkbox(value=_entry.get('favorite',False),label='즐겨찾기'),tags=mo.ui.text(value=_entry.get('tags',''),label='태그 (쉼표로 구분)',full_width=True),note=mo.ui.text_area(value=_entry.get('note',''),label='메모',rows=2,full_width=True))
+        library_label_save=mo.ui.button(value=0,on_click=lambda n:n+1,label='분류 정보 저장')
+        library_info_button=mo.ui.button(value=0,on_click=lambda n:n+1,label='생성 설정 정보 읽기')
+    return library_labels,library_label_save,library_info_button
+
+@app.cell
+def _(fs, manager, library_pick, library_labels, library_label_save, library_info_button):
+    library_label_status,library_metadata='',None
+    if library_pick is not None:
+        _path=library_pick.value
+        _token=(id(library_label_save),library_label_save.value,library_info_button.value)
+        _prior=getattr(manager,'last_catalog_action',None)
+        if _prior is None or _prior[0]!=_token[0]: _prior=(_token[0],0,0)
+        manager.last_catalog_action=_token
+        if _token[1]!=_prior[1] and _token[1]:
+            try:
+                _entry=manager.save_catalog_entry(fs,_path,library_labels.value)
+                if not hasattr(manager,'catalog_drafts'): manager.catalog_drafts={}
+                manager.catalog_drafts[_path]=_entry
+                _status='분류 정보 저장 완료 · 목록 새로고침 시 검색/정렬 반영'
+            except Exception as exc: _status='분류 저장 실패: '+str(exc)
+            manager.catalog_status=(_path,_status)
+        if _token[2]!=_prior[2] and _token[2]:
+            try:
+                _data=manager.read_json_file(fs,_path+'.json',limit=512_000)
+                _info=__import__('json').dumps(_data,ensure_ascii=False,indent=2) if _data is not None else '저장된 생성 설정 정보가 없습니다.'
+            except Exception as exc: _info='설정 정보 읽기 실패: '+str(exc)
+            manager.catalog_metadata=(_path,_info)
+        _status=getattr(manager,'catalog_status',None)
+        if _status and _status[0]==_path: library_label_status=_status[1]
+        _meta=getattr(manager,'catalog_metadata',None)
+        if _meta and _meta[0]==_path: library_metadata=_meta[1]
+    return library_label_status,library_metadata
+
+@app.cell
+def _(mo, manager, active_model, get_generation, library_scan, library_search, library_entries, library_error, library_matches, library_pick, library_preview, library_load, library_load_b, library_load_status, library_audio, waveform_panel, studio_card, library_filters, library_page, library_labels, library_label_save, library_info_button, library_label_status, library_metadata):
+    library_panel=None
+    if active_model:
+        _records=manager.available_results() if get_generation()[0]!='running' else []
+        _recent=[mo.md(f'보관된 작업 **{len(_records)}개** · 결과 {sum(len(r["tracks"]) for r in _records)}곡')] if _records else []
+        _items=[library_scan,library_search,library_filters,mo.md(f'전체 {len(library_entries)}개 · 검색 결과 {len(library_matches)}개 · 페이지당 50개'),library_page]
+        if library_error: _items.append(mo.plain_text(library_error).callout(kind='warn'))
+        if library_pick is not None: _items.extend([library_pick,mo.hstack([library_preview,library_load,library_load_b],gap=.4)])
+        if library_load_status: _items.append(mo.plain_text(library_load_status))
+        if library_audio: _items.extend([waveform_panel(library_audio),mo.md('전체 음원 미리듣기 · 24kHz 모노'),mo.audio(src=library_audio['preview'])])
+        if library_pick is not None:
+            _items.append(mo.accordion({'즐겨찾기 · 태그 · 메모':mo.vstack([library_labels,library_label_save,mo.plain_text(library_label_status)]),'생성 설정 정보':mo.vstack([library_info_button,mo.plain_text(library_metadata or '버튼으로 읽어오세요.')])}))
+        library_panel=mo.vstack([mo.md('## 음악 라이브러리'),studio_card('Drive 보관함',_items,'원하는 곡을 선택하고 미리듣기 준비를 누르세요. 기존 음원 변경·삭제 없음.'),studio_card('최근 작업 결과',_recent or [mo.md('완료된 작업 결과가 아직 없습니다.')],'화면 하단 결과 보관함에서 이전 작업도 선택하여 재생·저장·편집할 수 있습니다.')],gap=.7)
+    return (library_panel,)
+
+@app.cell
+def _(mo, active_model, manager):
+    preference_inputs, preference_save=None,None
+    if active_model:
+        _p=manager.preferences
+        preference_inputs=mo.md('{accent} {density}\n{duration} {count} {format}\n{auto_save}').batch(accent=mo.ui.dropdown(['기본','블루','민트','보라'],value=_p['accent'],label='카드 강조색'),density=mo.ui.dropdown(['표준','간결'],value=_p['density'],label='화면 밀도'),duration=mo.ui.dropdown(['30','60','120','180'],value=_p['duration'],label='기본 생성 길이 (초)'),count=mo.ui.dropdown(['1','2','4'],value=_p['count'],label='기본 곡 수'),format=mo.ui.dropdown(['wav','flac','mp3'],value=_p['format'],label='기본 형식'),auto_save=mo.ui.checkbox(value=_p['auto_save'],label='기본 Drive 자동 저장'))
+        preference_save=mo.ui.button(value=0,on_click=lambda n:n+1,label='사용자 설정 Drive 저장',kind='success')
+    return preference_inputs,preference_save
+
+@app.cell
+def _(fs, manager, preference_inputs, preference_save):
+    preference_status=manager.preferences_warning
+    if preference_save is not None:
+        _token=(id(preference_save),preference_save.value)
+        if preference_save.value and getattr(manager,'last_preference_save',None)!=_token:
+            manager.last_preference_save=_token
+            try:
+                manager.save_preferences(fs,preference_inputs.value)
+                manager.preference_status='설정 저장 완료 · 생성 기본값은 다음 모델 준비 또는 코드 재실행부터 적용됩니다.'
+            except Exception as exc: manager.preference_status='설정 저장 실패: '+str(exc)
+        preference_status=getattr(manager,'preference_status',preference_status)
+    return (preference_status,)
+
+@app.cell
+def _(mo, active_model, registry, change, remove, studio_card, preference_inputs, preference_save, preference_status):
+    settings_panel = None
+    if active_model:
+        settings_panel = mo.vstack([mo.md('## 설정'),studio_card('사용자 기본 설정',[preference_inputs,preference_save,mo.plain_text(preference_status)],'카드 강조색과 밀도, 생성 기본값을 Drive에 보관합니다. 전체 앱의 다크/라이트 모드를 바꾸지는 않습니다.'),studio_card('모델 및 실행 환경',[mo.md(f'**{registry[active_model]["name"]}** · 4B LM'),mo.md('Drive: MusicAI/outputs · MusicAI/logs'),change,mo.md('모델 선택 화면으로 이동해도 기존 GPU 모델은 유지합니다. 다른 모델을 실제로 선택할 때만 해제합니다.')])])
+    return (settings_panel,)
+
+@app.cell
+def _(mo, active_model, workspace, generation_panel, editor_panel, library_panel, settings_panel, studio_card):
+    _screen = None
+    if active_model:
+        _pages = {'음악 생성':generation_panel,'음악 편집':editor_panel,'라이브러리':library_panel,'설정':settings_panel}
+        _screen = mo.hstack([studio_card('WORKSPACE',[workspace]),_pages[workspace.value]],widths=[1,5],align='start',gap=.75)
+    _screen
+    return
+
+@app.cell
+def _():
+    def collect_edit(active_model, sources, selection, values):
+        a,b,_=sources
+        if not a: raise ValueError('음원 A를 불러오세요.')
+        op=values['op']; ai=op in ('repaint','extend_end','extend_start','bridge','cover')
+        if op in ('bridge','crossfade') and not b: raise ValueError('연결에는 음원 B가 필요합니다.')
+        start,end=map(float,selection)
+        seconds=float(values['seconds']) if op in ('extend_end','extend_start','bridge','crossfade','loop','fade') else 0.0
+        import math
+        if not math.isfinite(seconds) or not 0<=seconds<=90: raise ValueError('편집 길이는 0~90초입니다.')
+        if op in ('repaint','trim','loop','fade','normalize') and not 0<=start<end<=a['duration']+0.00001: raise ValueError('유효한 구간을 선택하세요.')
+        if op=='repaint' and not 3<=end-start<=90: raise ValueError('재생성 구간은 3~90초입니다.')
+        if op in ('extend_end','extend_start','bridge') and seconds<3: raise ValueError('AI 연장·연결은 3~90초입니다.')
+        if op=='crossfade' and seconds>=min(a['duration'],b['duration']): raise ValueError('크로스페이드 길이는 각 원본보다 짧아야 합니다.')
+        if op=='loop' and seconds>=end-start: raise ValueError('루프 크로스페이드는 구간보다 짧아야 합니다.')
+        if ai and not values['prompt'].strip(): raise ValueError('AI 편집 프롬프트를 입력하세요.')
+        count=int(values['count']) if ai else 1
+        seed=int(values['seed']) if ai and values['seed'].strip() else None
+        if seed is not None and not 0<=seed<=2147483647-count+1: raise ValueError('시드 범위를 확인하세요.')
+        lyrics=values['lyrics'].strip()
+        return dict(edit_op=op,cpu_edit=not ai,source_a=a['path'],source_b=b['path'] if b else None,source_a_name=a['origin'],source_b_name=b['origin'] if b else None,edit_start=start,edit_end=end,edit_seconds=seconds,loop_repeats=int(values['loops']),cover_strength=float(values['strength']),prompt=values['prompt'],lyrics=lyrics or '[Instrumental]',instrumental=not bool(lyrics),duration=a['duration'],bpm=None,thinking=False,use_cot_caption=False,use_cot_metas=False,use_cot_language=False,inference_steps=int(values['steps']) if ai else 0,guidance_scale=1.0 if active_model.endswith('turbo') else float(values['cfg']),count=count,repeats=1,seed=seed,format='wav',save=bool(values['save']))
+    return (collect_edit,)
+
+@app.cell
+def _(fs, active_model, manager, edit_run, edit_inputs, edit_range, get_sources, collect_edit, set_generation, edit_choice, edit_values, edit_output_seconds):
+    if active_model and edit_run is not None and edit_run.value:
+        _token=(id(edit_run),edit_run.value)
+        if manager.last_edit_run!=_token:
+            manager.last_edit_run=_token
+            if manager.gen_thread is None or not manager.gen_thread.is_alive():
+                try:
+                    if edit_range is None: raise ValueError('원본을 먼저 불러오세요.')
+                    _s=collect_edit(active_model,get_sources(),edit_range.value,edit_values(edit_choice.value,edit_inputs.value))
+                    _length=edit_output_seconds(_s,get_sources())
+                    if not 0<_length<=600 or (not _s['cpu_edit'] and _length<10): raise ValueError('예상 결과 길이가 허용 범위를 벗어났습니다.')
+                    if manager.begin_generation(fs,_s): set_generation(('running',_token))
+                except Exception as _error:
+                    manager.gen_result=dict(ok=False,error=str(_error),log='',debug='')
+                    set_generation(('done',_token))
+    return
+
+@app.cell
+def _(mo):
+    get_generation, set_generation = mo.state(('idle', None))
+    return get_generation, set_generation
+
+@app.cell
+def _(fs, active_model, inputs, text_inputs, generate, manager, set_generation, get_duration, get_bpm, get_steps, get_cfg, get_lm_cfg, get_temperature, get_top_p, get_top_k, advanced_inputs, collect_settings):
+    if generate is not None and generate.value:
+        _token = (id(generate), generate.value)
+        if manager.last_generation != _token:
+            manager.last_generation = _token
+            if manager.gen_thread is None or not manager.gen_thread.is_alive():
+                try:
+                    _s = collect_settings(active_model, inputs, text_inputs, get_duration, get_bpm, get_steps, get_cfg, get_lm_cfg, get_temperature, get_top_p, get_top_k, advanced_inputs)
+                    if manager.begin_generation(fs, _s):
+                        set_generation(('running', _token))
+                except Exception as _error:
+                    manager.gen_result = dict(ok=False, error=str(_error), log='', debug='')
+                    set_generation(('done', _token))
+    return
+
+@app.cell
+def _(mo, get_generation, active_model):
+    _phase, generation_token = get_generation()
+    generation_refresh = mo.ui.refresh(options=['1s','2s','5s'], default_interval='2s', label='생성 상태 자동 갱신') if active_model is not None and _phase == 'running' else None
+    generation_refresh
+    return generation_refresh, generation_token
+
+@app.cell
+def _(mo, generation_refresh, generation_token, manager, set_generation):
+    import time as _time
+    _screen = None
+    if generation_refresh is not None:
+        _tick = generation_refresh.value
+        _phase, _percent, _eta = manager.gen_status
+        _elapsed = int(_time.monotonic() - manager.gen_started) if manager.gen_started is not None else 0
+        _blocks = int(_percent / 5)
+        _saved, _failed, _queued, _target = manager.upload_status
+        _upload = f'{_saved}/{_target}곡 저장 완료 · 실패 {_failed} · 대기/전송 {_queued-_saved-_failed}곡' if _target else 'Drive 저장 꺼짐'
+        from html import escape as _escape
+        _overall = min(100, int((manager.batch_index-1+_percent/100)*100/max(1,manager.batch_total)))
+        _save_percent = min(100,int(100*(_saved+_failed)/max(1,_target))) if _target else 0
+        def _bar(value, color):
+            return f'<div style="height:8px;background:rgba(128,128,128,.18);border-radius:5px;overflow:hidden"><div style="height:100%;width:{value}%;background:{color};border-radius:5px"></div></div>'
+        _progress = mo.Html(f'<div style="border:1px solid rgba(128,128,128,.25);border-radius:12px;padding:14px"><div style="display:flex;justify-content:space-between;gap:8px"><b>{_escape(_phase)}</b><span>{_elapsed//60:02d}:{_elapsed%60:02d}</span></div><div style="margin-top:10px;font-size:12px">생성/편집 · {manager.batch_index}/{manager.batch_total} · {_overall}%</div>{_bar(_overall,"#6495c9")}<div style="margin-top:10px;font-size:12px">{_escape(_upload)}</div>{_bar(_save_percent,"#46a88b") if _target else ""}<div style="margin-top:8px;font-size:12px">현재 작업 남은 시간: {_escape(_eta)}</div></div>')
+        _screen = mo.vstack([_progress,mo.accordion({'실행 로그':mo.plain_text(manager.tail()[-2000:] or '로그 준비 중')})],gap=.5)
+        if manager.gen_result is not None and manager.gen_thread is not None and not manager.gen_thread.is_alive():
+            set_generation(('done', generation_token))
+    _screen
+    return
+
+@app.cell
+def _(mo, active_model, get_generation, manager):
+    _records = manager.available_results() if active_model and get_generation()[0]!='running' else []
+    _options = {}
+    for _i,_record in enumerate(_records):
+        _stamp=_record.get('archived_at','')[:19].replace('T',' ')
+        try:
+            import datetime as _dt
+            _stamp=_dt.datetime.fromisoformat(_record['archived_at']).astimezone(_dt.timezone(_dt.timedelta(hours=9))).strftime('%m-%d %H:%M:%S KST')
+        except Exception: _stamp += ' UTC'
+        _kind='편집' if _record['tracks'][0].get('metadata',{}).get('edit_op') else '생성'
+        _options[f'{_i+1:02d} · {_stamp} · {_kind} · {len(_record["tracks"])}곡']=_record['archive_id']
+    archive_pick = mo.ui.dropdown(options=_options,value=next(iter(_options)),label='결과 보관함 · 작업 선택',full_width=True) if _options else None
+    return (archive_pick,)
+
+@app.cell
+def _(mo, manager, archive_pick):
+    result_record = manager.result_archive.get(archive_pick.value) if archive_pick is not None else None
+    _r = result_record
+    _options={}
+    if _r and _r.get('tracks'):
+        from pathlib import Path as _Path
+        for _i,_t in enumerate(_r['tracks']):
+            _name=_t.get('storage','')
+            _label=_name.rsplit('/',1)[-1] if manager.valid_library_path(_name) else _Path(_t['path']).name
+            _options[f'Track {_i+1} · {_label}']=str(_i)
+    result_track = mo.ui.dropdown(options=_options,value=next(iter(_options)),label='결과 음원') if _options else None
+    result_to_a=mo.ui.button(value=0,on_click=lambda n:n+1,label='편집 A로 보내기',kind='success') if result_track is not None else None
+    result_to_b=mo.ui.button(value=0,on_click=lambda n:n+1,label='편집 B로 보내기') if result_track is not None else None
+    return result_record,result_track,result_to_a,result_to_b
+
+@app.cell
+def _(fs, manager, result_record, result_track, result_to_a, result_to_b, get_sources, set_sources):
+    result_send_status=''
+    if result_track is not None:
+        _token=(id(result_to_a),result_to_a.value,result_to_b.value)
+        _previous=getattr(manager,'last_result_send',None)
+        manager.last_result_send=_token
+        if _previous is None or _previous[0]!=_token[0]: _previous=(_token[0],0,0)
+        if _token!=_previous:
+            try:
+                _source=manager.load_edit_source(fs,[],'',str(int(result_track.value)+1),record=result_record)
+                _a,_b,_msg=get_sources()
+                if _token[1]!=_previous[1]: set_sources((_source,_b,'')); _message='원본 A 지정 완료 · 음악 편집 메뉴로 이동하세요.'
+                else: set_sources((_a,_source,'')); _message='원본 B 지정 완료 · 음악 편집 메뉴로 이동하세요.'
+            except Exception as _error: _message='불러오기 실패: '+str(_error)
+            manager.result_send_message=(_token[0],result_track.value,_message)
+        _cached=getattr(manager,'result_send_message',None)
+        if _cached and _cached[:2]==(_token[0],result_track.value): result_send_status=_cached[2]
+    return (result_send_status,)
+
+@app.cell
+def _(mo, result_record, result_track):
+    from pathlib import Path as _Path
+    result_save_name, result_save_button = None, None
+    if result_track is not None:
+        _track=result_record['tracks'][int(result_track.value)]
+        _path=_Path(_track['path'])
+        result_save_name=mo.ui.text(value='',placeholder=_path.stem,label=f'저장할 이름 (확장자 {_path.suffix} 자동)',debounce=True,full_width=True)
+        result_save_button=mo.ui.button(value=0,on_click=lambda n:n+1,label='선택 음원 Drive 저장',kind='success',full_width=True,disabled=not _path.is_file())
+    return result_save_name,result_save_button
+
+@app.cell
+def _(fs, manager, result_record, result_track, result_save_name, result_save_button):
+    result_save_status, result_save_warning = '', ''
+    if result_save_button is not None and result_track is not None:
+        _token=(id(result_save_button),result_save_button.value)
+        _track=result_record['tracks'][int(result_track.value)]
+        _key=(id(result_save_button),_track['path'])
+        if result_save_button.value and getattr(manager,'last_named_save',None)!=_token:
+            manager.last_named_save=_token
+            try:
+                _outcome=manager.save_named_result(fs,int(result_track.value),result_save_name.value,record=result_record)
+                _message=('이미 저장된 음원: ' if _outcome['repeated'] else '저장 완료: ')+_outcome['path']+' · 라이브러리에서 목록 새로고침'
+                manager.named_save_message=(_key,_message,_outcome['warning'])
+            except Exception as _error:
+                manager.named_save_message=(_key,'','저장 실패: '+str(_error)+' · 로컬 원본 유지')
+        _cached=getattr(manager,'named_save_message',None)
+        if _cached and _cached[0]==_key:
+            result_save_status,result_save_warning=_cached[1:]
+    return result_save_status,result_save_warning
+
+@app.cell
+def _(mo, active_model, get_generation, manager, archive_pick, result_record, result_track, result_to_a, result_to_b, result_send_status, result_save_name, result_save_button, result_save_status, result_save_warning, studio_card):
+    from pathlib import Path as _Path
+    _screen = None
+    if active_model is not None and get_generation()[0] != 'running' and (result_record is not None or (get_generation()[0]=='done' and manager.gen_result is not None)):
+        _r = result_record if result_record is not None else manager.gen_result
+        if _r['ok'] or _r.get('tracks'):
+            _title = '작업 완료' if _r['ok'] else '작업 중단 · 부분 결과 보존'
+            _summary = mo.md(f'**{_title} · {len(_r["tracks"])}곡**  \n생성/편집 {_r["generation_seconds"]:.1f}초 · 저장/로그 {_r["save_seconds"]:.1f}초 · 전체 {_r["wall_seconds"]:.1f}초  \nDrive 자동 저장 성공 {_r["saved"]} / 실패 {_r["failed"]}')
+            _cards = [mo.md('## 결과 보관함'),archive_pick,mo.md('현재 서버의 임시 보관함입니다. 서버가 종료되면 미저장 음원이 사라질 수 있습니다.'),_summary]
+            if manager.archive_warning: _cards.append(mo.plain_text(manager.archive_warning).callout(kind='warn'))
+            _latest=manager.gen_result
+            if _latest and not _latest.get('ok') and not _latest.get('tracks'):
+                _cards.append(mo.plain_text('최근 작업 실패: '+_latest.get('error','')).callout(kind='warn'))
+            if not _r['ok']:
+                _cards.append(mo.plain_text(_r['error']))
+            if result_track is not None:
+                _i=int(result_track.value);_track=_r['tracks'][_i];_path=_Path(_track['path'])
+                try:
+                    _cards.extend([result_track, mo.audio(src=str(_path)), mo.download(data=_path.read_bytes(), filename=_path.name, label='선택 음원 다운로드'), mo.plain_text(_track['storage']),mo.hstack([result_to_a,result_to_b]),mo.plain_text(result_send_status)])
+                except Exception as _error:
+                    _cards.extend([result_track,mo.plain_text(f'Track {_i+1} 미리보기 실패: {_error} · {_track["storage"]}')])
+                _meta=_track.get('metadata',{})
+                if _meta: _cards.append(mo.accordion({'생성 및 편집 설정':mo.plain_text(__import__('json').dumps(_meta,ensure_ascii=False,indent=2,default=str))}))
+                _save_items=[result_save_name,result_save_button,mo.md('이름을 입력하고 저장하세요. 같은 이름이 존재하면 번호를 붙여 별도 저장합니다. 자동 저장본도 그대로 유지됩니다.')]
+                if result_save_status: _save_items.append(mo.plain_text(result_save_status))
+                if result_save_warning: _save_items.append(mo.plain_text(result_save_warning).callout(kind='warn'))
+                _cards.append(studio_card('이름 지정 · Drive에 저장',_save_items,'자동 저장을 꺼도 보관함에서 선택한 결과를 저장할 수 있습니다. 서버 종료 전에 저장하세요.'))
+            _cards.append(mo.accordion({'디버그 로그 위치':mo.plain_text(_r['debug'])}))
+            _screen = mo.vstack(_cards,gap=.5).style({'padding':'12px','border':'1px solid rgba(128,128,128,.25)','border-radius':'12px'})
+        else:
+            _screen = mo.vstack([mo.md('**작업 실패**'), mo.plain_text(_r['error']), mo.plain_text(_r['log']), mo.plain_text(_r['debug'])])
+    _screen
+    return
+
+if __name__ == '__main__':
+    app.run()
